@@ -35,3 +35,74 @@ export class IdParseError extends Error {
     this.name = 'IdParseError';
   }
 }
+
+interface Shape {
+  readonly prefix: string;
+  readonly width: number;
+  readonly ceiling: number;
+}
+
+const SHAPES = {
+  SchoolCode: { prefix: 'WEB3', width: 4, ceiling: 65_535 },
+  ManagerId: { prefix: 'MGR', width: 3, ceiling: 2 ** 31 - 1 },
+  TeacherId: { prefix: 'TCH', width: 3, ceiling: 2 ** 31 - 1 },
+  StudentId: { prefix: 'STU', width: 3, ceiling: 2 ** 31 - 1 },
+} as const satisfies Record<string, Shape>;
+
+function render(shape: Shape, value: number): string {
+  return `${shape.prefix}-${String(value).padStart(shape.width, '0')}`;
+}
+
+function parse(raw: string, shape: Shape): string {
+  const text = raw.trim();
+  if (text.length === 0) {
+    throw new IdParseError('an ID is required');
+  }
+
+  const dash = text.indexOf('-');
+  if (dash < 0 || text.slice(0, dash).toUpperCase() !== shape.prefix) {
+    throw new IdParseError(`expected an ID starting with ${shape.prefix}-`);
+  }
+
+  const tail = text.slice(dash + 1);
+  if (tail.length === 0 || !/^\d+$/.test(tail)) {
+    throw new IdParseError('the part after the dash must be digits');
+  }
+
+  const value = Number(tail);
+  if (!Number.isSafeInteger(value) || value > shape.ceiling) {
+    throw new IdParseError(`that ${shape.prefix} number is too large`);
+  }
+  return render(shape, value);
+}
+
+/** The numeric part, for ordering. Lexical order breaks past the pad width. */
+export function idNumber(id: string): number {
+  return Number(id.slice(id.indexOf('-') + 1));
+}
+
+/** Orders IDs by their number rather than their text. */
+export function byIdNumber(a: string, b: string): number {
+  return idNumber(a) - idNumber(b);
+}
+
+export const schoolCode = (value: number): SchoolCode =>
+  render(SHAPES.SchoolCode, value) as SchoolCode;
+
+export const managerId = (value: number): ManagerId =>
+  render(SHAPES.ManagerId, value) as ManagerId;
+
+export const teacherId = (value: number): TeacherId =>
+  render(SHAPES.TeacherId, value) as TeacherId;
+
+export const studentId = (value: number): StudentId =>
+  render(SHAPES.StudentId, value) as StudentId;
+
+export const parseSchoolCode = (raw: string): SchoolCode =>
+  parse(raw, SHAPES.SchoolCode) as SchoolCode;
+
+export const parseManagerId = (raw: string): ManagerId =>
+  parse(raw, SHAPES.ManagerId) as ManagerId;
+
+export const parseTeacherId = (raw: string): TeacherId =>
+  parse(raw, SHAPES.TeacherId) as TeacherId;
