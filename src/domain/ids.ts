@@ -19,13 +19,9 @@ declare const brand: unique symbol;
 type Brand<T, B extends string> = T & { readonly [brand]: B };
 
 export type SchoolCode = Brand<string, 'SchoolCode'>;
-
 export type ManagerId = Brand<string, 'ManagerId'>;
-
 export type TeacherId = Brand<string, 'TeacherId'>;
-
 export type StudentId = Brand<string, 'StudentId'>;
-
 export type CourseCode = Brand<string, 'CourseCode'>;
 
 /** A string that does not name a valid identifier. */
@@ -88,21 +84,43 @@ export function byIdNumber(a: string, b: string): number {
 
 export const schoolCode = (value: number): SchoolCode =>
   render(SHAPES.SchoolCode, value) as SchoolCode;
-
 export const managerId = (value: number): ManagerId =>
   render(SHAPES.ManagerId, value) as ManagerId;
-
 export const teacherId = (value: number): TeacherId =>
   render(SHAPES.TeacherId, value) as TeacherId;
-
 export const studentId = (value: number): StudentId =>
   render(SHAPES.StudentId, value) as StudentId;
 
 export const parseSchoolCode = (raw: string): SchoolCode =>
   parse(raw, SHAPES.SchoolCode) as SchoolCode;
-
 export const parseManagerId = (raw: string): ManagerId =>
   parse(raw, SHAPES.ManagerId) as ManagerId;
-
 export const parseTeacherId = (raw: string): TeacherId =>
   parse(raw, SHAPES.TeacherId) as TeacherId;
+export const parseStudentId = (raw: string): StudentId =>
+  parse(raw, SHAPES.StudentId) as StudentId;
+
+export const COURSE_CODE_MIN_LENGTH = 2;
+export const COURSE_CODE_MAX_LENGTH = 12;
+
+/**
+ * A course's short code, e.g. `RUST`.
+ *
+ * Scoped to its school: `RUST` at one school is a different course from `RUST`
+ * at another. Normalised to uppercase here, so an unnormalised value cannot
+ * exist.
+ */
+export function courseCode(raw: string): CourseCode {
+  const trimmed = raw.trim();
+  const ok =
+    trimmed.length >= COURSE_CODE_MIN_LENGTH &&
+    trimmed.length <= COURSE_CODE_MAX_LENGTH &&
+    /^[A-Za-z0-9]+$/.test(trimmed);
+
+  if (!ok) {
+    throw new IdParseError(
+      `"${trimmed}" is not a valid course code (2-12 letters or digits)`,
+    );
+  }
+  return trimmed.toUpperCase() as CourseCode;
+}
