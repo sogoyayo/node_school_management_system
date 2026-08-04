@@ -41,3 +41,33 @@ export class Gap extends TemplateError {
     super(`gap in the scale: nothing covers ${after + 1}..${before - 1}`);
   }
 }
+
+export class Overlap extends TemplateError {
+  constructor(readonly upper: string, readonly lower: string, readonly at: number) {
+    super(`bands ${upper} and ${lower} both cover score ${at}`);
+  }
+}
+
+export class MissingFloor extends TemplateError {
+  constructor(readonly lowest: number) {
+    super(`scale must reach 0, but the lowest band starts at ${lowest}`);
+  }
+}
+
+export class MissingCeiling extends TemplateError {
+  constructor(readonly highest: number) {
+    super(`scale must end at exactly 100, but the highest band ends at ${highest}`);
+  }
+}
+
+export class PassMarkOutOfRange extends TemplateError {
+  constructor(readonly passMark: number) {
+    super(`pass mark ${passMark} is outside 0..100`);
+  }
+}
+
+export class PassMarkOffBoundary extends TemplateError {
+  constructor(readonly passMark: number, readonly band: string) {
+    super(`pass mark ${passMark} falls inside band ${band} instead of on its lower edge`);
+  }
+}
