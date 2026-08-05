@@ -129,3 +129,32 @@ export class CourseNotFound extends AppError {
     super(`no course with code ${code}`);
   }
 }
+
+/** An ID that exists, but belongs to a different school. */
+export class WrongSchool extends AppError {
+  constructor(
+    readonly id: string,
+    readonly belongsTo: SchoolCode,
+    readonly usedAt: SchoolCode,
+  ) {
+    super(`${id} belongs to school ${belongsTo} and cannot be used at ${usedAt}`);
+  }
+}
+
+export class WrongSchoolCode extends AppError {
+  constructor() {
+    super('that school code is not recognised');
+  }
+}
+
+export class CourseAlreadyAssigned extends AppError {
+  constructor(readonly course: CourseCode, readonly teacher: TeacherId) {
+    super(`${course} is already assigned to ${teacher} — unassign them first`);
+  }
+}
+
+export class CourseNotAssigned extends AppError {
+  constructor(readonly course: CourseCode) {
+    super(`${course} has no teacher assigned`);
+  }
+}
