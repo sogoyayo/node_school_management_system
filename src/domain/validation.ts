@@ -28,3 +28,31 @@ export const schoolName: Validator = (value) =>
 
 export const address: Validator = (value) =>
   between(value, 5, 120) ? null : 'address must be 5-120 characters';
+
+/**
+ * Deliberately shallow: enough structure to catch a typo, not an attempt to
+ * implement RFC 5322.
+ */
+export const email: Validator = (value) => {
+  const bad = 'email must look like name@example.com';
+  const parts = value.split('@');
+  if (parts.length !== 2) return bad;
+
+  const [local, domain] = parts as [string, string];
+  if (local.length === 0 || domain.length === 0) return bad;
+
+  const dot = domain.lastIndexOf('.');
+  if (dot <= 0 || domain.length - dot - 1 < 2) return bad;
+  return null;
+};
+
+export const phone: Validator = (value) => {
+  if (!/^[\d+\-() ]*$/.test(value)) {
+    return 'phone may only contain digits and + - ( ) spaces';
+  }
+  const digits = (value.match(/\d/g) ?? []).length;
+  return digits >= 7 && digits <= 15 ? null : 'phone must contain 7-15 digits';
+};
+
+export const questionText: Validator = (value) =>
+  between(value, 5, 200) ? null : 'question text must be 5-200 characters';
