@@ -192,3 +192,27 @@ export class CourseNotOpen extends AppError {
     super(`${course} is still a draft — it has ${has} of ${needs} questions`);
   }
 }
+
+export class NoAttempt extends AppError {
+  constructor(readonly student: StudentId, readonly course: CourseCode) {
+    super(`${student} has not sat the ${course} quiz yet`);
+  }
+}
+
+export class BelowPassMark extends AppError {
+  constructor(readonly score: number, readonly required: number) {
+    super(`score ${score} is below the pass mark of ${required} — cannot graduate`);
+  }
+}
+
+export class NotGraduated extends AppError {
+  constructor(readonly student: StudentId, readonly course: CourseCode) {
+    super(`${student} is not marked as graduated in ${course}`);
+  }
+}
+
+export class AlreadyGraduated extends AppError {
+  constructor(readonly student: StudentId, readonly course: CourseCode) {
+    super(`${student} is already marked as graduated in ${course}`);
+  }
+}
