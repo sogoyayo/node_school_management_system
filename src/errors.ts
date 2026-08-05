@@ -10,6 +10,8 @@
  * allowed".
  */
 
+import type { SchoolCode } from './domain/ids.js';
+
 /** Why a grading scale was rejected. */
 export class TemplateError extends Error {
   constructor(message: string) {
@@ -69,5 +71,37 @@ export class PassMarkOutOfRange extends TemplateError {
 export class PassMarkOffBoundary extends TemplateError {
   constructor(readonly passMark: number, readonly band: string) {
     super(`pass mark ${passMark} falls inside band ${band} instead of on its lower edge`);
+  }
+}
+
+/** Base of everything the application refuses to do. */
+export class AppError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = new.target.name;
+  }
+}
+
+/** stdin reached EOF (Ctrl-D, or piped input ran dry). */
+export class InputClosed extends AppError {
+  constructor() {
+    super('input stream closed');
+  }
+}
+
+/**
+ * A prompt loop hit its retry ceiling. Structural guard: unreachable in
+ * practice, and exists so a logic bug surfaces as an error rather than a hung
+ * terminal.
+ */
+export class TooManyRetries extends AppError {
+  constructor(readonly label: string, readonly limit: number) {
+    super(`gave up reading "${label}" after ${limit} attempts`);
+  }
+}
+
+export class SchoolNotFound extends AppError {
+  constructor(readonly code: SchoolCode) {
+    super(`no school with code ${code}`);
   }
 }
