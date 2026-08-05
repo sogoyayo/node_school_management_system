@@ -26,3 +26,14 @@ export interface Question {
 export function unreachable(value: never): never {
   throw new Error(`unhandled variant: ${JSON.stringify(value)}`);
 }
+
+export const multipleChoice = (
+  prompt: string,
+  options: readonly string[],
+  correct: number,
+): Question => ({ prompt, kind: { type: 'multipleChoice', options, correct } });
+
+export const trueFalse = (prompt: string, correct: boolean): Question => ({
+  prompt,
+  kind: { type: 'trueFalse', correct },
+});
