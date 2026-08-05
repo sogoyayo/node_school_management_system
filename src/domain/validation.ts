@@ -56,3 +56,12 @@ export const phone: Validator = (value) => {
 
 export const questionText: Validator = (value) =>
   between(value, 5, 200) ? null : 'question text must be 5-200 characters';
+
+export const answerText: Validator = (value) =>
+  between(value, 1, 100) ? null : 'answer must be 1-100 characters';
+
+export const courseTitle: Validator = (value) =>
+  between(value, 3, 60) ? null : 'course title must be 3-60 characters';
+
+export const gradeLabel: Validator = (value) =>
+  between(value, 1, 30) ? null : 'grade label must be 1-30 characters';
