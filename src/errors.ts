@@ -216,3 +216,17 @@ export class AlreadyGraduated extends AppError {
     super(`${student} is already marked as graduated in ${course}`);
   }
 }
+
+export class InvalidTemplate extends AppError {
+  constructor(readonly reason: TemplateError) {
+    super(`invalid grading template: ${reason.message}`);
+  }
+}
+
+export class DuplicateCourse extends AppError {
+  constructor(readonly code: CourseCode) {
+    super(`this school already has a course ${code}`);
+  }
+}
+
+export class ValidationError extends AppError {}
