@@ -1,0 +1,28 @@
+/**
+ * Questions and answers.
+ *
+ * A question is exactly one of three shapes, each carrying different data.
+ * Rust expresses that as an enum with payloads; the TypeScript equivalent is a
+ * discriminated union, which `switch` narrows exhaustively — the `never` check
+ * in the default arm turns a missing case into a compile error.
+ */
+
+export type QuestionKind =
+  | { readonly type: 'multipleChoice'; readonly options: readonly string[]; readonly correct: number }
+  | { readonly type: 'trueFalse'; readonly correct: boolean }
+  | { readonly type: 'fillInGap'; readonly accepted: readonly string[] };
+
+export type Answer =
+  | { readonly type: 'choice'; readonly index: number }
+  | { readonly type: 'bool'; readonly value: boolean }
+  | { readonly type: 'text'; readonly value: string };
+
+export interface Question {
+  readonly prompt: string;
+  readonly kind: QuestionKind;
+}
+
+/** Proves a switch covered every variant. */
+export function unreachable(value: never): never {
+  throw new Error(`unhandled variant: ${JSON.stringify(value)}`);
+}
