@@ -158,3 +158,37 @@ export class CourseNotAssigned extends AppError {
     super(`${course} has no teacher assigned`);
   }
 }
+
+export class NotYourCourse extends AppError {
+  constructor(readonly teacher: TeacherId, readonly course: CourseCode) {
+    super(`${teacher} is not the assigned teacher for ${course}`);
+  }
+}
+
+export class EnrollmentLimit extends AppError {
+  constructor(readonly max: number) {
+    super(`a student may not hold more than ${max} courses`);
+  }
+}
+
+export class AlreadyEnrolled extends AppError {
+  constructor(readonly course: CourseCode) {
+    super(`already enrolled in ${course}`);
+  }
+}
+
+export class NotEnrolled extends AppError {
+  constructor(readonly student: StudentId, readonly course: CourseCode) {
+    super(`${student} is not enrolled in ${course}`);
+  }
+}
+
+export class CourseNotOpen extends AppError {
+  constructor(
+    readonly course: CourseCode,
+    readonly has: number,
+    readonly needs: number,
+  ) {
+    super(`${course} is still a draft — it has ${has} of ${needs} questions`);
+  }
+}
