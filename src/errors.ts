@@ -10,7 +10,7 @@
  * allowed".
  */
 
-import type { SchoolCode } from './domain/ids.js';
+import type { CourseCode, ManagerId, SchoolCode, StudentId, TeacherId } from './domain/ids.js';
 
 /** Why a grading scale was rejected. */
 export class TemplateError extends Error {
@@ -103,5 +103,29 @@ export class TooManyRetries extends AppError {
 export class SchoolNotFound extends AppError {
   constructor(readonly code: SchoolCode) {
     super(`no school with code ${code}`);
+  }
+}
+
+export class ManagerNotFound extends AppError {
+  constructor(readonly id: ManagerId) {
+    super(`no manager with ID ${id}`);
+  }
+}
+
+export class TeacherNotFound extends AppError {
+  constructor(readonly id: TeacherId) {
+    super(`no teacher with ID ${id}`);
+  }
+}
+
+export class StudentNotFound extends AppError {
+  constructor(readonly id: StudentId) {
+    super(`no student with ID ${id}`);
+  }
+}
+
+export class CourseNotFound extends AppError {
+  constructor(readonly code: CourseCode) {
+    super(`no course with code ${code}`);
   }
 }
