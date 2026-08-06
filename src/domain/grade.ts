@@ -34,3 +34,13 @@ export const band = (letter: string, label: string, min: number, max: number): B
   min,
   max,
 });
+
+export const contains = (b: Band, score: number): boolean =>
+  score >= b.min && score <= b.max;
+
+/**
+ * Returned by {@link gradeFor} only if the internal invariant were ever
+ * violated. Keeping it as a value rather than a throw means a bug here
+ * degrades to a visible `?` rather than killing the session.
+ */
+export const UNCLASSIFIED: Band = band('?', 'unclassified', 0, 100);
