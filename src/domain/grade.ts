@@ -136,3 +136,28 @@ export function gradeFor(template: GradingTemplate, score: number): Band {
   const clamped = Math.max(0, Math.min(100, score));
   return template.bands.find((b) => contains(b, clamped)) ?? UNCLASSIFIED;
 }
+
+export const passed = (template: GradingTemplate, score: number): boolean =>
+  score >= template.passMark;
+
+/**
+ * Bands no student could ever be awarded, given that scores only land on
+ * multiples of `step`.
+ *
+ * Advisory, not an error — an unusual scale may be deliberate.
+ */
+export function unreachableBands(template: GradingTemplate, step: number): string[] {
+  if (step <= 0) return [];
+  return template.bands
+    .filter((b) => {
+      for (let score = b.min; score <= b.max; score++) {
+        if (score % step === 0) return false;
+      }
+      return true;
+    })
+    .map((b) => b.letter);
+}
+
+/** The highest grade on this scale, for the closing quiz message. */
+export const topLetter = (template: GradingTemplate): string | null =>
+  template.bands[0]?.letter ?? null;
