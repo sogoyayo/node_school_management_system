@@ -9,6 +9,10 @@
  * data rather than by a check somebody might forget.
  */
 
+import { defaultScale, type GradingTemplate } from './grade.js';
+import type { CourseCode, TeacherId } from './ids.js';
+import { type Question } from './question.js';
+
 /** A full question set. Courses below this are drafts. */
 export const QUESTIONS_PER_COURSE = 10;
 
@@ -16,3 +20,17 @@ export const QUESTIONS_PER_COURSE = 10;
 export const POINTS_PER_QUESTION = 100 / QUESTIONS_PER_COURSE;
 
 export type CourseState = 'draft' | 'open';
+
+export interface Course {
+  readonly code: CourseCode;
+  title: string;
+  questions: readonly Question[];
+  teacher: TeacherId | null;
+  grading: GradingTemplate;
+}
+
+export const makeCourse = (
+  code: CourseCode,
+  title: string,
+  questions: readonly Question[],
+): Course => ({ code, title, questions, teacher: null, grading: defaultScale() });
