@@ -37,3 +37,21 @@ export const trueFalse = (prompt: string, correct: boolean): Question => ({
   prompt,
   kind: { type: 'trueFalse', correct },
 });
+
+export const fillInGap = (prompt: string, ...accepted: readonly string[]): Question => ({
+  prompt,
+  kind: { type: 'fillInGap', accepted },
+});
+
+export function label(kind: QuestionKind): string {
+  switch (kind.type) {
+    case 'multipleChoice':
+      return 'multiple choice';
+    case 'trueFalse':
+      return 'true / false';
+    case 'fillInGap':
+      return 'fill in the gap';
+    default:
+      return unreachable(kind);
+  }
+}
