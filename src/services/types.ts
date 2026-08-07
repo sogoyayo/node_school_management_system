@@ -10,7 +10,7 @@
 import type { CourseState } from '../domain/course.js';
 import type { CourseCode, ManagerId, SchoolCode, StudentId, TeacherId } from '../domain/ids.js';
 import type { Contact } from '../domain/people.js';
-import type { Question } from '../domain/question.js';
+import type { Answer, Question } from '../domain/question.js';
 
 export interface NewSchool {
   readonly name: string;
@@ -81,4 +81,46 @@ export interface EnrollmentService {
    * nobody re-earned.
    */
   drop(school: SchoolCode, student: StudentId, course: CourseCode): void;
+}
+
+export interface QuizOutcome {
+  readonly attemptNumber: number;
+  readonly score: number;
+  readonly letter: string;
+  readonly label: string;
+  readonly passMark: number;
+  readonly passed: boolean;
+  /** The score this sitting replaced, if any. */
+  readonly previousScore: number | null;
+  readonly bestScore: number;
+  /** Set when this sitting cost the student a graduation they already held. */
+  readonly graduationRevoked: boolean;
+}
+
+/**
+ * Sitting a quiz.
+ *
+ * Retakes are unlimited and the latest sitting is the live result, even when
+ * it is worse. A student already cleared for graduation who re-sits and drops
+ * below the pass mark has that clearance revoked automatically — the
+ * alternative would be a graduate whose live score does not qualify.
+ */
+export interface QuizService {
+  eligibility(school: SchoolCode, student: StudentId, course: CourseCode): void;
+  paper(school: SchoolCode, student: StudentId, course: CourseCode): readonly Question[];
+  nextAttemptNumber(school: SchoolCode, student: StudentId, course: CourseCode): number;
+  submit(
+    school: SchoolCode,
+    student: StudentId,
+    course: CourseCode,
+    answers: readonly Answer[],
+  ): QuizOutcome;
+}
+
+export interface TemplateOutcome {
+  readonly passMark: number;
+  /** Students whose graduation this edit took away. */
+  readonly revoked: readonly StudentId[];
+  /** Advisory: bands no score can land in at this question count. */
+  readonly unreachable: readonly string[];
 }
