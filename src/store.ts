@@ -12,6 +12,7 @@ import type { Course } from './domain/course.js';
 import {
   byIdNumber,
   type CourseCode,
+  type ManagerId,
   type SchoolCode,
   type StudentId,
   type TeacherId,
@@ -197,4 +198,36 @@ export class School {
       .map(([who]) => who)
       .sort(byIdNumber);
   }
+}
+
+/** The storage boundary the service layer depends on. */
+export interface SchoolStore {
+  nextManagerId(): ManagerId;
+  nextTeacherId(): TeacherId;
+  nextStudentId(): StudentId;
+  /** A code not already in use. Guaranteed to terminate. */
+  freshSchoolCode(): SchoolCode;
+
+  insertSchool(school: School): void;
+  school(code: SchoolCode): School;
+  readonly count: number;
+  readonly isEmpty: boolean;
+  schools(): readonly School[];
+
+  schoolOfManager(id: ManagerId): SchoolCode;
+  schoolOfTeacher(id: TeacherId): SchoolCode;
+  schoolOfStudent(id: StudentId): SchoolCode;
+
+  /**
+   * The isolation gate. Every service taking a teacher ID runs this first, so
+   * an ID from another tenant is refused even if the menu never offered it.
+   */
+  assertTeacherAt(id: TeacherId, school: SchoolCode): void;
+  assertStudentAt(id: StudentId, school: SchoolCode): void;
+
+  addTeacher(school: SchoolCode, who: Teacher): void;
+  addStudent(school: SchoolCode, who: Student): void;
+  addCourse(school: SchoolCode, course: Course): void;
+  link(school: SchoolCode, who: TeacherId, what: CourseCode): void;
+  unlink(school: SchoolCode, what: CourseCode): TeacherId | null;
 }
