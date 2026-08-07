@@ -11,6 +11,10 @@ import { AttemptLog } from './domain/attempt.js';
 import type { Course } from './domain/course.js';
 import {
   byIdNumber,
+  schoolCode,
+  managerId,
+  studentId,
+  teacherId,
   type CourseCode,
   type ManagerId,
   type SchoolCode,
@@ -19,7 +23,14 @@ import {
 } from './domain/ids.js';
 import type { Manager, Student, Teacher } from './domain/people.js';
 import { isEnrolledIn } from './domain/people.js';
-import { CourseNotFound, StudentNotFound, TeacherNotFound } from './errors.js';
+import {
+  CourseNotFound,
+  ManagerNotFound,
+  SchoolNotFound,
+  StudentNotFound,
+  TeacherNotFound,
+  WrongSchool,
+} from './errors.js';
 
 /** One tenant. */
 export class School {
@@ -230,4 +241,135 @@ export interface SchoolStore {
   addCourse(school: SchoolCode, course: Course): void;
   link(school: SchoolCode, who: TeacherId, what: CourseCode): void;
   unlink(school: SchoolCode, what: CourseCode): TeacherId | null;
+}
+
+/**
+ * The in-memory {@link SchoolStore}.
+ *
+ * Person IDs come from *global* counters, which makes `TCH-001` unique across
+ * the whole system and lets a login resolve its tenant with a single map
+ * lookup instead of searching every school.
+ */
+export class Registry implements SchoolStore {
+  readonly #schools = new Map<SchoolCode, School>();
+  readonly #managerIndex = new Map<ManagerId, SchoolCode>();
+  readonly #teacherIndex = new Map<TeacherId, SchoolCode>();
+  readonly #studentIndex = new Map<StudentId, SchoolCode>();
+
+  #nextManager = 0;
+  #nextTeacher = 0;
+  #nextStudent = 0;
+  #seed: number;
+
+  /** Seeded explicitly in tests so generated codes are reproducible. */
+  constructor(seed = Date.now()) {
+    this.#seed = seed >>> 0 || 1;
+  }
+
+  /** A small deterministic PRNG; no dependency, and reproducible under a seed. */
+  #random(): number {
+    this.#seed = (this.#seed * 1_664_525 + 1_013_904_223) >>> 0;
+    return this.#seed / 0x1_0000_0000;
+  }
+
+  nextManagerId(): ManagerId {
+    return managerId(++this.#nextManager);
+  }
+
+  nextTeacherId(): TeacherId {
+    return teacherId(++this.#nextTeacher);
+  }
+
+  nextStudentId(): StudentId {
+    return studentId(++this.#nextStudent);
+  }
+
+  /**
+   * The linear probe at the end is what guarantees this terminates rather than
+   * merely being very likely to.
+   */
+  freshSchoolCode(): SchoolCode {
+    for (let i = 0; i < 64; i++) {
+      const candidate = schoolCode(1000 + Math.floor(this.#random() * 9000));
+      if (!this.#schools.has(candidate)) return candidate;
+    }
+    for (let n = 1000; n <= 9999; n++) {
+      const candidate = schoolCode(n);
+      if (!this.#schools.has(candidate)) return candidate;
+    }
+    return schoolCode(0);
+  }
+
+  insertSchool(school: School): void {
+    this.#managerIndex.set(school.manager.id, school.code);
+    this.#schools.set(school.code, school);
+  }
+
+  school(code: SchoolCode): School {
+    const found = this.#schools.get(code);
+    if (!found) throw new SchoolNotFound(code);
+    return found;
+  }
+
+  get count(): number {
+    return this.#schools.size;
+  }
+
+  get isEmpty(): boolean {
+    return this.#schools.size === 0;
+  }
+
+  schools(): readonly School[] {
+    return [...this.#schools.values()].sort((a, b) => byIdNumber(a.code, b.code));
+  }
+
+  schoolOfManager(id: ManagerId): SchoolCode {
+    const found = this.#managerIndex.get(id);
+    if (!found) throw new ManagerNotFound(id);
+    return found;
+  }
+
+  schoolOfTeacher(id: TeacherId): SchoolCode {
+    const found = this.#teacherIndex.get(id);
+    if (!found) throw new TeacherNotFound(id);
+    return found;
+  }
+
+  schoolOfStudent(id: StudentId): SchoolCode {
+    const found = this.#studentIndex.get(id);
+    if (!found) throw new StudentNotFound(id);
+    return found;
+  }
+
+  assertTeacherAt(id: TeacherId, school: SchoolCode): void {
+    const owner = this.schoolOfTeacher(id);
+    if (owner !== school) throw new WrongSchool(id, owner, school);
+  }
+
+  assertStudentAt(id: StudentId, school: SchoolCode): void {
+    const owner = this.schoolOfStudent(id);
+    if (owner !== school) throw new WrongSchool(id, owner, school);
+  }
+
+  addTeacher(school: SchoolCode, who: Teacher): void {
+    this.school(school).addTeacher(who);
+    this.#teacherIndex.set(who.id, school);
+  }
+
+  addStudent(school: SchoolCode, who: Student): void {
+    this.school(school).addStudent(who);
+    this.#studentIndex.set(who.id, school);
+  }
+
+  addCourse(school: SchoolCode, course: Course): void {
+    this.school(school).addCourse(course);
+  }
+
+  link(school: SchoolCode, who: TeacherId, what: CourseCode): void {
+    this.school(school).linkTeacher(who, what);
+  }
+
+  unlink(school: SchoolCode, what: CourseCode): TeacherId | null {
+    return this.school(school).unlinkTeacher(what);
+  }
 }
