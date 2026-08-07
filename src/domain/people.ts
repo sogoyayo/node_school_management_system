@@ -40,3 +40,26 @@ export const makeStudent = (id: StudentId, contact: Contact): Student => ({
   contact,
   enrolments: [],
 });
+
+export const isEnrolledIn = (student: Student, code: CourseCode): boolean =>
+  student.enrolments.includes(code);
+
+export const hasRoom = (student: Student): boolean =>
+  student.enrolments.length < MAX_ENROLMENTS;
+
+/**
+ * Adds a course. Returns `false` if the student is full or already holds it —
+ * the caller turns that into the right error, since only it knows which of the
+ * two happened.
+ */
+export function addEnrolment(student: Student, code: CourseCode): boolean {
+  if (!hasRoom(student) || isEnrolledIn(student, code)) return false;
+  student.enrolments = [...student.enrolments, code];
+  return true;
+}
+
+export function removeEnrolment(student: Student, code: CourseCode): boolean {
+  if (!isEnrolledIn(student, code)) return false;
+  student.enrolments = student.enrolments.filter((c) => c !== code);
+  return true;
+}
