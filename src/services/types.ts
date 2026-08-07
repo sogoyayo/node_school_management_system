@@ -8,7 +8,7 @@
  */
 
 import type { CourseState } from '../domain/course.js';
-import type { CourseCode, ManagerId, SchoolCode } from '../domain/ids.js';
+import type { CourseCode, ManagerId, SchoolCode, StudentId, TeacherId } from '../domain/ids.js';
 import type { Contact } from '../domain/people.js';
 import type { Question } from '../domain/question.js';
 
@@ -45,4 +45,40 @@ export interface SchoolService {
     title: string,
     questions: readonly Question[],
   ): CourseState;
+}
+
+/**
+ * Teachers and students joining a school.
+ *
+ * Both routes — the manager adding somebody, or somebody registering
+ * themselves with the school's code — end in the same method.
+ */
+export interface RegistrationService {
+  /** The gate for self-registration: does this code name a real school? */
+  verifySchoolCode(code: SchoolCode): SchoolCode;
+  addTeacher(school: SchoolCode, contact: Contact): TeacherId;
+  addStudent(school: SchoolCode, contact: Contact): StudentId;
+}
+
+/**
+ * Putting a teacher in charge of a course.
+ *
+ * A course has at most one teacher; a teacher may hold any number. Handing a
+ * course over takes two deliberate steps, so nobody loses one by accident.
+ */
+export interface AssignmentService {
+  assign(school: SchoolCode, teacher: TeacherId, course: CourseCode): void;
+  /** Frees a course, reporting who held it. */
+  unassign(school: SchoolCode, course: CourseCode): TeacherId;
+}
+
+/** Students taking courses: one or two, never three, and only open ones. */
+export interface EnrollmentService {
+  enroll(school: SchoolCode, student: StudentId, course: CourseCode): void;
+  /**
+   * Drops a course and erases its record — a score and a graduation mark for a
+   * course you no longer hold would be inherited by a later re-enrolment
+   * nobody re-earned.
+   */
+  drop(school: SchoolCode, student: StudentId, course: CourseCode): void;
 }
