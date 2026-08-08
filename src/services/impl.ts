@@ -20,6 +20,7 @@ import {
   buildTemplate,
   gradeFor,
   passed,
+  topLetter,
   unreachableBands,
   type Band,
   type GradingTemplate,
@@ -498,3 +499,5 @@ export function makeServices(store: SchoolStore): Services {
     reporting: new DefaultReportingService(store),
   };
 }
+
+export { topLetter };
