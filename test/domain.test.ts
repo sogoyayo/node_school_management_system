@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  QUESTIONS_PER_COURSE,
+  POINTS_PER_QUESTION,
+  isOpen,
+  makeCourse,
+  score,
+  state,
+} from '../src/domain/course.js';
+import {
+  band,
+  buildTemplate,
+  contains,
+  defaultScale,
+  gradeFor,
+  passed,
+  topLetter,
+  unreachableBands,
+} from '../src/domain/grade.js';
+import {
   IdParseError,
   courseCode,
   managerId,
@@ -190,5 +208,161 @@ describe('Questions and marking', () => {
     assert.throws(() => expectedAnswer(question), /unhandled variant/);
     assert.throws(() => isCorrect(question, { type: 'text', value: 'x' }), /unhandled variant/);
     assert.throws(() => unreachable(rogue as never), /essay/);
+  });
+});
+
+describe('Grading scales', () => {
+  const valid = () => [band('A', 'band', 50, 100), band('F', 'band', 0, 49)];
+
+  it('has six bands and a pass mark of 50 by default', () => {
+    const scale = defaultScale();
+    assert.equal(scale.bands.length, 6);
+    assert.equal(scale.passMark, 50);
+  });
+
+  for (const [score_, letter] of [
+    [0, 'F'], [49, 'F'], [50, 'E'], [59, 'E'], [60, 'D'], [69, 'D'],
+    [70, 'C'], [79, 'C'], [80, 'B'], [89, 'B'], [90, 'A'], [100, 'A'],
+  ] as const) {
+    it(`grades ${score_} as ${letter}`, () => {
+      assert.equal(gradeFor(defaultScale(), score_).letter, letter);
+    });
+  }
+
+  it('has an exact pass boundary', () => {
+    assert.equal(passed(defaultScale(), 49), false);
+    assert.equal(passed(defaultScale(), 50), true);
+  });
+
+  it('clamps scores outside the range', () => {
+    assert.equal(gradeFor(defaultScale(), 255).letter, 'A');
+    assert.equal(gradeFor(defaultScale(), -5).letter, 'F');
+  });
+
+  it('reports the top letter, and none for an empty scale', () => {
+    assert.equal(topLetter(defaultScale()), 'A');
+    assert.equal(topLetter({ bands: [], passMark: 0 }), null);
+  });
+
+  it('sorts bands highest first regardless of input order', () => {
+    const scale = buildTemplate(
+      [band('F', 'x', 0, 49), band('C', 'x', 50, 79), band('A', 'x', 80, 100)],
+      50,
+    );
+    assert.deepEqual(scale.bands.map((b) => b.letter), ['A', 'C', 'F']);
+  });
+
+  it('allows a single-point band and a pass mark of zero', () => {
+    const scale = buildTemplate([band('A', 'x', 100, 100), band('F', 'x', 0, 99)], 100);
+    assert.equal(gradeFor(scale, 99).letter, 'F');
+    assert.equal(gradeFor(scale, 100).letter, 'A');
+    assert.equal(passed(buildTemplate(valid(), 0), 0), true);
+  });
+
+  it('uppercases band letters', () => {
+    assert.equal(
+      buildTemplate([band('a', 'x', 50, 100), band('f', 'x', 0, 49)], 50).bands[0]?.letter,
+      'A',
+    );
+  });
+
+  const rejections: [string, ReturnType<typeof band>[], number][] = [
+    ['too few bands', [], 50],
+    ['one band', [band('A', 'x', 0, 100)], 50],
+    ['an inverted band', [band('A', 'x', 100, 50), band('F', 'x', 0, 49)], 50],
+    ['a duplicate letter', [band('A', 'x', 50, 100), band('A', 'x', 0, 49)], 50],
+    ['a gap', [band('A', 'x', 80, 100), band('F', 'x', 0, 69)], 80],
+    ['an overlap', [band('A', 'x', 50, 100), band('F', 'x', 0, 60)], 50],
+    ['no floor', [band('A', 'x', 50, 100), band('F', 'x', 10, 49)], 50],
+    ['no ceiling', [band('A', 'x', 50, 90), band('F', 'x', 0, 49)], 50],
+    ['a pass mark past 100', [band('A', 'x', 50, 100), band('F', 'x', 0, 49)], 101],
+    ['a pass mark below zero', [band('A', 'x', 50, 100), band('F', 'x', 0, 49)], -1],
+    ['a pass mark mid-band', [band('A', 'x', 50, 100), band('F', 'x', 0, 49)], 75],
+  ];
+
+  for (const [why, bands, passMark] of rejections) {
+    it(`rejects ${why}`, () => {
+      assert.throws(() => buildTemplate(bands, passMark));
+    });
+  }
+
+  it('names the uncovered range in a gap', () => {
+    assert.throws(
+      () => buildTemplate([band('A', 'x', 80, 100), band('F', 'x', 0, 69)], 80),
+      /70\.\.79/,
+    );
+  });
+
+  it('flags bands no score can land in, without rejecting them', () => {
+    const scale = buildTemplate(
+      [band('A', 'x', 50, 100), band('D', 'x', 45, 49), band('F', 'x', 0, 44)],
+      50,
+    );
+    assert.deepEqual(unreachableBands(scale, 10), ['D']);
+    assert.deepEqual(unreachableBands(defaultScale(), 10), []);
+    assert.deepEqual(unreachableBands(defaultScale(), 1), []);
+  });
+
+  for (const step of [0, -1]) {
+    it(`reports nothing for a step of ${step} rather than dividing by zero`, () => {
+      assert.deepEqual(unreachableBands(defaultScale(), step), []);
+    });
+  }
+
+  it('has inclusive band bounds', () => {
+    const good = band('C', 'Good', 70, 79);
+    assert.equal(contains(good, 70), true);
+    assert.equal(contains(good, 79), true);
+    assert.equal(contains(good, 69), false);
+    assert.equal(contains(good, 80), false);
+  });
+});
+
+describe('Courses and scoring', () => {
+  const courseOf = (count: number) =>
+    makeCourse(
+      code('TEST'),
+      'Test Course',
+      Array.from({ length: count }, (_, i) => trueFalse(`statement ${i}`, true)),
+    );
+  const answers = (right: number, total: number): Answer[] =>
+    Array.from({ length: total }, (_, i) => ({ type: 'bool', value: i < right }));
+
+  it('matches points per question to the question count', () => {
+    assert.equal(POINTS_PER_QUESTION, 10);
+    assert.equal(QUESTIONS_PER_COURSE * POINTS_PER_QUESTION, 100);
+  });
+
+  it('derives state from the question count', () => {
+    assert.equal(state(courseOf(0)), 'draft');
+    assert.equal(state(courseOf(9)), 'draft');
+    assert.equal(state(courseOf(10)), 'open');
+    assert.equal(isOpen(courseOf(10)), true);
+  });
+
+  it('starts with no teacher and the default scale', () => {
+    const course = courseOf(10);
+    assert.equal(course.teacher, null);
+    assert.equal(course.grading.passMark, 50);
+  });
+
+  for (let right = 0; right <= 10; right++) {
+    it(`scores ${right} correct as ${right * 10}`, () => {
+      assert.equal(score(courseOf(10), answers(right, 10)), right * 10);
+    });
+  }
+
+  it('counts missing answers as wrong and ignores surplus', () => {
+    assert.equal(score(courseOf(10), answers(4, 4)), 40);
+    assert.equal(score(courseOf(10), []), 0);
+    assert.equal(score(courseOf(10), answers(50, 50)), 100);
+  });
+
+  it('scores an empty course as zero rather than dividing by zero', () => {
+    assert.equal(score(courseOf(0), answers(1, 1)), 0);
+  });
+
+  it('scores a non-standard question count as a percentage', () => {
+    assert.equal(score(courseOf(4), answers(3, 4)), 75);
   });
 });
