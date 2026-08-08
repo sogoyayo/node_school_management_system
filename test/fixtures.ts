@@ -15,7 +15,9 @@ import {
   type TeacherId,
 } from '../src/domain/ids.js';
 import type { Contact } from '../src/domain/people.js';
+import { unreachable, type Answer } from '../src/domain/question.js';
 import { makeServices, type Services } from '../src/services/impl.js';
+import type { QuizOutcome } from '../src/services/types.js';
 import { Registry } from '../src/store.js';
 
 export const code = (value: string): CourseCode => courseCode(value);
@@ -53,4 +55,48 @@ export function studentIn(
   const id = svc.registration.addStudent(school, contact(name));
   for (const course of courses) svc.enrollment.enroll(school, id, code(course));
   return id;
+}
+
+/**
+ * A paper for `course` with exactly `right` questions answered correctly and
+ * the rest deliberately wrong.
+ */
+export function answersFor(
+  svc: Services,
+  school: SchoolCode,
+  course: CourseCode,
+  right: number,
+): Answer[] {
+  return svc.store
+    .school(school)
+    .course(course)
+    .questions.map((question, i) => {
+      const correct = i < right;
+      const { kind } = question;
+      switch (kind.type) {
+        case 'multipleChoice':
+          return { type: 'choice', index: correct ? kind.correct : kind.correct + 50 };
+        case 'trueFalse':
+          return { type: 'bool', value: correct ? kind.correct : !kind.correct };
+        case 'fillInGap':
+          return {
+            type: 'text',
+            value: correct ? (kind.accepted[0] as string) : 'definitely wrong',
+          };
+        default:
+          return unreachable(kind);
+      }
+    });
+}
+
+/** Sits a real quiz, scoring `right * 10`. */
+export function sit(
+  svc: Services,
+  school: SchoolCode,
+  student: StudentId,
+  course: string,
+  right: number,
+): QuizOutcome {
+  const subject = code(course);
+  return svc.quiz.submit(school, student, subject, answersFor(svc, school, subject, right));
 }
