@@ -31,6 +31,15 @@ import {
   teacherId,
 } from '../src/domain/ids.js';
 import {
+  MAX_ENROLMENTS,
+  addEnrolment,
+  hasRoom,
+  isEnrolledIn,
+  makeStudent,
+  removeEnrolment,
+} from '../src/domain/people.js';
+import { AttemptLog } from '../src/domain/attempt.js';
+import {
   expectedAnswer,
   fillInGap,
   isCorrect,
@@ -364,5 +373,100 @@ describe('Courses and scoring', () => {
 
   it('scores a non-standard question count as a percentage', () => {
     assert.equal(score(courseOf(4), answers(3, 4)), 75);
+  });
+});
+
+describe('People and the enrolment cap', () => {
+  const student = () => makeStudent(studentId(1), { name: 'Ada Obi', email: 'a@b.co', phone: '1' });
+
+  it('starts empty with room', () => {
+    const s = student();
+    assert.deepEqual(s.enrolments, []);
+    assert.equal(hasRoom(s), true);
+  });
+
+  it('accepts up to the cap then refuses', () => {
+    const s = student();
+    assert.equal(addEnrolment(s, code('RUST')), true);
+    assert.equal(addEnrolment(s, code('SOLIDITY')), true);
+    assert.equal(hasRoom(s), false);
+    assert.equal(addEnrolment(s, code('WEB3')), false);
+    assert.equal(s.enrolments.length, MAX_ENROLMENTS);
+  });
+
+  it('refuses a duplicate even with room to spare', () => {
+    const s = student();
+    addEnrolment(s, code('RUST'));
+    assert.equal(addEnrolment(s, code('RUST')), false);
+    assert.equal(s.enrolments.length, 1);
+  });
+
+  it('frees a slot when dropping', () => {
+    const s = student();
+    addEnrolment(s, code('RUST'));
+    addEnrolment(s, code('SOLIDITY'));
+    assert.equal(removeEnrolment(s, code('RUST')), true);
+    assert.equal(addEnrolment(s, code('WEB3')), true);
+    assert.deepEqual(s.enrolments, [code('SOLIDITY'), code('WEB3')]);
+  });
+
+  it('reports no change when dropping something not held', () => {
+    assert.equal(removeEnrolment(student(), code('RUST')), false);
+  });
+
+  it('matches only the held courses', () => {
+    const s = student();
+    addEnrolment(s, code('RUST'));
+    assert.equal(isEnrolledIn(s, code('RUST')), true);
+    assert.equal(isEnrolledIn(s, code('WEB3')), false);
+  });
+});
+
+describe('Attempt history', () => {
+  const answers: Answer[] = [{ type: 'bool', value: true }];
+
+  it('reports nothing when empty', () => {
+    const log = new AttemptLog();
+    assert.equal(log.isEmpty, true);
+    assert.equal(log.count, 0);
+    assert.equal(log.latest, null);
+    assert.equal(log.previous, null);
+    assert.equal(log.liveScore, null);
+    assert.equal(log.bestScore, null);
+    assert.deepEqual(log.all, []);
+  });
+
+  it('numbers attempts from one', () => {
+    const log = new AttemptLog();
+    assert.equal(log.push(answers, 60).number, 1);
+    assert.equal(log.push(answers, 80).number, 2);
+    assert.equal(log.count, 2);
+  });
+
+  it('treats the latest attempt as live, even when worse', () => {
+    const log = new AttemptLog();
+    log.push(answers, 90);
+    log.push(answers, 40);
+    assert.equal(log.liveScore, 40);
+    assert.equal(log.bestScore, 90);
+  });
+
+  it('reports nothing before a single attempt', () => {
+    const log = new AttemptLog();
+    log.push(answers, 60);
+    assert.equal(log.previous, null, 'nothing precedes the first attempt');
+  });
+
+  it('reports the attempt before the live one', () => {
+    const log = new AttemptLog();
+    log.push(answers, 60);
+    log.push(answers, 80);
+    assert.equal(log.previous?.score, 60);
+  });
+
+  it('keeps history in order', () => {
+    const log = new AttemptLog();
+    for (const s of [30, 60, 90]) log.push(answers, s);
+    assert.deepEqual(log.all.map((a) => a.score), [30, 60, 90]);
   });
 });
