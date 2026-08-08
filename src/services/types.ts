@@ -8,6 +8,7 @@
  */
 
 import type { CourseState } from '../domain/course.js';
+import type { Band, GradingTemplate } from '../domain/grade.js';
 import type { CourseCode, ManagerId, SchoolCode, StudentId, TeacherId } from '../domain/ids.js';
 import type { Contact } from '../domain/people.js';
 import type { Answer, Question } from '../domain/question.js';
@@ -123,4 +124,60 @@ export interface TemplateOutcome {
   readonly revoked: readonly StudentId[];
   /** Advisory: bands no score can land in at this question count. */
   readonly unreachable: readonly string[];
+}
+
+/**
+ * Editing a course's grading scale — owned by the teacher assigned to it.
+ *
+ * Grades are derived, so a saved scale re-grades the whole course instantly.
+ * And raising the pass mark can strand students already cleared to graduate:
+ * rather than leave a graduate below the bar, the save revokes exactly those
+ * clearances and reports whose.
+ */
+export interface GradingService {
+  updateTemplate(
+    school: SchoolCode,
+    teacher: TeacherId,
+    course: CourseCode,
+    bands: readonly Band[],
+    passMark: number,
+  ): TemplateOutcome;
+  /** Open to anyone who can see the course; only its teacher may edit. */
+  template(school: SchoolCode, course: CourseCode): GradingTemplate;
+}
+
+/**
+ * Clearing a student to graduate.
+ *
+ * Scoring is automatic; graduation is a judgement the teacher makes — and one
+ * the program checks, refusing below the pass mark with both numbers named.
+ */
+export interface MarkingService {
+  markGraduated(
+    school: SchoolCode,
+    teacher: TeacherId,
+    student: StudentId,
+    course: CourseCode,
+  ): number;
+  revokeGraduation(
+    school: SchoolCode,
+    teacher: TeacherId,
+    student: StudentId,
+    course: CourseCode,
+  ): void;
+}
+
+export interface CourseResult {
+  readonly course: CourseCode;
+  readonly title: string;
+  readonly teacher: TeacherId | null;
+  readonly attempts: number;
+  /** The live score — the latest sitting, not the best. */
+  readonly score: number | null;
+  readonly best: number | null;
+  readonly letter: string | null;
+  readonly label: string | null;
+  readonly passMark: number;
+  readonly passed: boolean;
+  readonly graduated: boolean;
 }
