@@ -9,7 +9,13 @@
 
 import type { CourseState } from '../domain/course.js';
 import type { Band, GradingTemplate } from '../domain/grade.js';
-import type { CourseCode, ManagerId, SchoolCode, StudentId, TeacherId } from '../domain/ids.js';
+import type {
+  CourseCode,
+  ManagerId,
+  SchoolCode,
+  StudentId,
+  TeacherId,
+} from '../domain/ids.js';
 import type { Contact } from '../domain/people.js';
 import type { Answer, Question } from '../domain/question.js';
 
@@ -180,4 +186,32 @@ export interface CourseResult {
   readonly passMark: number;
   readonly passed: boolean;
   readonly graduated: boolean;
+}
+
+export interface StudentReport {
+  readonly student: StudentId;
+  readonly name: string;
+  readonly results: readonly CourseResult[];
+  readonly graduated: boolean;
+  /** One line per reason they have not graduated. Empty once they have. */
+  readonly outstanding: readonly string[];
+}
+
+export interface RosterRow {
+  readonly student: StudentId;
+  readonly name: string;
+  readonly result: CourseResult;
+}
+
+/**
+ * Results, and who graduated.
+ *
+ * Nothing here is stored — every figure is computed at the moment it is asked
+ * for, so a report can never disagree with the data behind it.
+ */
+export interface ReportingService {
+  courseResult(school: SchoolCode, student: StudentId, course: CourseCode): CourseResult;
+  studentReport(school: SchoolCode, student: StudentId): StudentReport;
+  schoolRoll(school: SchoolCode): readonly StudentReport[];
+  courseResults(school: SchoolCode, course: CourseCode): readonly RosterRow[];
 }
