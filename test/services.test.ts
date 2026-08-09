@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { QUESTIONS_PER_COURSE } from '../src/domain/course.js';
-import { managerId, schoolCode, teacherId } from '../src/domain/ids.js';
+import { managerId, schoolCode, studentId, teacherId } from '../src/domain/ids.js';
 import { trueFalse, type Question } from '../src/domain/question.js';
-import { DuplicateCourse, SchoolNotFound, ValidationError } from '../src/errors.js';
+import {
+  CourseAlreadyAssigned,
+  CourseNotAssigned,
+  CourseNotFound,
+  DuplicateCourse,
+  SchoolNotFound,
+  TeacherNotFound,
+  ValidationError,
+  WrongSchool,
+  WrongSchoolCode,
+} from '../src/errors.js';
 import { code, contact, newSchool, services, teacherFor } from './fixtures.js';
 
 const paper = (n = QUESTIONS_PER_COURSE): Question[] =>
@@ -132,5 +142,145 @@ describe('Authoring a course', () => {
       () => svc.school.createCourse(schoolCode(1), code('COBOL'), 'COBOL Basics', paper()),
       SchoolNotFound,
     );
+  });
+});
+
+describe('Registration', () => {
+  it('accepts a real school code and refuses anything else', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    assert.equal(svc.registration.verifySchoolCode(school), school);
+    assert.throws(() => svc.registration.verifySchoolCode(schoolCode(1)), WrongSchoolCode);
+  });
+
+  it('numbers teachers and students from separate sequences', () => {
+    const svc = services();
+    const school = newSchool(svc);
+
+    assert.equal(svc.registration.addTeacher(school, contact('Bola Ade')), teacherId(1));
+    assert.equal(svc.registration.addStudent(school, contact('Dami Ola')), studentId(1));
+    assert.equal(svc.registration.addTeacher(school, contact('Chidi Eze')), teacherId(2));
+    assert.equal(svc.store.school(school).teacherCount, 2);
+    assert.equal(svc.store.school(school).studentCount, 1);
+  });
+
+  it('numbers people globally, so a login resolves its school in one lookup', () => {
+    const svc = services();
+    const a = newSchool(svc, 'Web3 Academy');
+    const b = newSchool(svc, 'Lagos Tech');
+
+    const first = svc.registration.addTeacher(a, contact('Bola Ade'));
+    const second = svc.registration.addTeacher(b, contact('Chidi Eze'));
+
+    assert.equal(first, teacherId(1));
+    assert.equal(second, teacherId(2), 'IDs do not restart per school');
+    assert.equal(svc.store.schoolOfTeacher(first), a);
+    assert.equal(svc.store.schoolOfTeacher(second), b);
+  });
+
+  it('validates contact details before allocating an ID', () => {
+    const svc = services();
+    const school = newSchool(svc);
+
+    assert.throws(
+      () => svc.registration.addTeacher(school, { name: 'B', email: 'b@c.ng', phone: '08031234567' }),
+      ValidationError,
+    );
+    assert.equal(
+      svc.registration.addTeacher(school, contact('Bola Ade')),
+      teacherId(1),
+      'a refused registration must not burn an ID',
+    );
+  });
+
+  it('refuses to register into a school that does not exist', () => {
+    const svc = services();
+    assert.throws(
+      () => svc.registration.addTeacher(schoolCode(1), contact('Bola Ade')),
+      SchoolNotFound,
+    );
+    assert.throws(
+      () => svc.registration.addStudent(schoolCode(1), contact('Dami Ola')),
+      SchoolNotFound,
+    );
+  });
+});
+
+describe('Assigning a teacher to a course', () => {
+  it('records the link both ways', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const teacher = teacherFor(svc, school, 'RUST', 'Bola Ade');
+
+    assert.equal(svc.store.school(school).course(code('RUST')).teacher, teacher);
+    assert.equal(svc.store.school(school).teaches(teacher, code('RUST')), true);
+  });
+
+  it('lets one teacher hold several courses', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const teacher = teacherFor(svc, school, 'RUST', 'Bola Ade');
+    svc.assignment.assign(school, teacher, code('WEB3'));
+
+    assert.deepEqual(
+      svc.store.school(school).coursesOf(teacher).map((c) => c.code),
+      ['RUST', 'WEB3'],
+    );
+  });
+
+  it('refuses a second teacher on a taken course, naming the incumbent', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const first = teacherFor(svc, school, 'RUST', 'Bola Ade');
+    const second = svc.registration.addTeacher(school, contact('Chidi Eze'));
+
+    assert.throws(() => svc.assignment.assign(school, second, code('RUST')), CourseAlreadyAssigned);
+    assert.throws(() => svc.assignment.assign(school, second, code('RUST')), new RegExp(first));
+    assert.equal(svc.store.school(school).course(code('RUST')).teacher, first);
+  });
+
+  it('refuses even the same teacher twice — handover is deliberate', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const teacher = teacherFor(svc, school, 'RUST', 'Bola Ade');
+    assert.throws(() => svc.assignment.assign(school, teacher, code('RUST')), CourseAlreadyAssigned);
+  });
+
+  it('hands a course over in two steps', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const first = teacherFor(svc, school, 'RUST', 'Bola Ade');
+    const second = svc.registration.addTeacher(school, contact('Chidi Eze'));
+
+    assert.equal(svc.assignment.unassign(school, code('RUST')), first);
+    svc.assignment.assign(school, second, code('RUST'));
+
+    assert.equal(svc.store.school(school).course(code('RUST')).teacher, second);
+    assert.equal(svc.store.school(school).teaches(first, code('RUST')), false);
+  });
+
+  it('refuses to unassign a course nobody holds', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    assert.throws(() => svc.assignment.unassign(school, code('RUST')), CourseNotAssigned);
+  });
+
+  it('names an unknown teacher or course', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const teacher = svc.registration.addTeacher(school, contact('Bola Ade'));
+
+    assert.throws(() => svc.assignment.assign(school, teacherId(99), code('RUST')), TeacherNotFound);
+    assert.throws(() => svc.assignment.assign(school, teacher, code('COBOL')), CourseNotFound);
+    assert.throws(() => svc.assignment.unassign(school, code('COBOL')), CourseNotFound);
+  });
+
+  it('refuses a teacher from another school', () => {
+    const svc = services();
+    const a = newSchool(svc, 'Web3 Academy');
+    const b = newSchool(svc, 'Lagos Tech');
+    const theirs = svc.registration.addTeacher(a, contact('Bola Ade'));
+
+    assert.throws(() => svc.assignment.assign(b, theirs, code('RUST')), WrongSchool);
   });
 });
