@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { band } from '../src/domain/grade.js';
-import { CourseNotFound } from '../src/errors.js';
+import { CourseNotFound, WrongSchool } from '../src/errors.js';
 import { code, newSchool, services, sit, studentIn, teacherFor } from './fixtures.js';
 
 const school = () => {
@@ -76,5 +76,140 @@ describe('A single course result', () => {
     const { svc, at } = school();
     const student = studentIn(svc, at, 'Dami Ola', ['RUST']);
     assert.throws(() => svc.reporting.courseResult(at, student, code('COBOL')), CourseNotFound);
+  });
+});
+
+describe('A student report', () => {
+  it('lists a row per enrolment, in enrolment order', () => {
+    const { svc, at } = school();
+    const student = studentIn(svc, at, 'Dami Ola', ['WEB3', 'RUST']);
+    const report = svc.reporting.studentReport(at, student);
+
+    assert.equal(report.student, student);
+    assert.equal(report.name, 'Dami Ola');
+    assert.deepEqual(report.results.map((r) => r.course), [code('WEB3'), code('RUST')]);
+  });
+
+  it('says a student with no courses has not graduated, and why', () => {
+    const { svc, at } = school();
+    const student = studentIn(svc, at, 'Dami Ola', []);
+    const report = svc.reporting.studentReport(at, student);
+
+    assert.equal(report.graduated, false);
+    assert.deepEqual(report.outstanding, ['not enrolled in any course']);
+  });
+
+  it('names an unsat quiz as outstanding', () => {
+    const { svc, at } = school();
+    const student = studentIn(svc, at, 'Dami Ola', ['RUST']);
+    assert.deepEqual(svc.reporting.studentReport(at, student).outstanding, [
+      'RUST — quiz not sat yet',
+    ]);
+  });
+
+  it('names a failing score with both numbers', () => {
+    const { svc, at } = school();
+    const student = studentIn(svc, at, 'Dami Ola', ['RUST']);
+    sit(svc, at, student, 'RUST', 3);
+    assert.deepEqual(svc.reporting.studentReport(at, student).outstanding, [
+      'RUST — scored 30, below the pass mark of 50',
+    ]);
+  });
+
+  it('distinguishes a pass awaiting clearance from a failure', () => {
+    const { svc, at } = school();
+    const student = studentIn(svc, at, 'Dami Ola', ['RUST']);
+    sit(svc, at, student, 'RUST', 7);
+    assert.deepEqual(svc.reporting.studentReport(at, student).outstanding, [
+      "RUST — passed with 70, awaiting the teacher's clearance",
+    ]);
+    assert.equal(svc.reporting.studentReport(at, student).graduated, false);
+  });
+
+  it('withholds school graduation while one enrolled course is uncleared', () => {
+    const { svc, at, teacher } = school();
+    teacherFor(svc, at, 'WEB3', 'Chidi Eze');
+    const student = studentIn(svc, at, 'Dami Ola', ['RUST', 'WEB3']);
+    sit(svc, at, student, 'RUST', 8);
+    sit(svc, at, student, 'WEB3', 8);
+    svc.marking.markGraduated(at, teacher, student, code('RUST'));
+
+    const report = svc.reporting.studentReport(at, student);
+    assert.equal(report.graduated, false);
+    assert.deepEqual(report.outstanding, [
+      "WEB3 — passed with 80, awaiting the teacher's clearance",
+    ]);
+  });
+
+  it('graduates a student once every enrolled course is cleared', () => {
+    const { svc, at, teacher } = school();
+    const web3 = teacherFor(svc, at, 'WEB3', 'Chidi Eze');
+    const student = studentIn(svc, at, 'Dami Ola', ['RUST', 'WEB3']);
+    sit(svc, at, student, 'RUST', 8);
+    sit(svc, at, student, 'WEB3', 6);
+    svc.marking.markGraduated(at, teacher, student, code('RUST'));
+    svc.marking.markGraduated(at, web3, student, code('WEB3'));
+
+    const report = svc.reporting.studentReport(at, student);
+    assert.equal(report.graduated, true);
+    assert.deepEqual(report.outstanding, []);
+    assert.equal(report.results.every((r) => r.graduated), true);
+  });
+
+  it('un-graduates a student whose retake drops below the bar', () => {
+    const { svc, at, teacher } = school();
+    const student = studentIn(svc, at, 'Dami Ola', ['RUST']);
+    sit(svc, at, student, 'RUST', 8);
+    svc.marking.markGraduated(at, teacher, student, code('RUST'));
+    assert.equal(svc.reporting.studentReport(at, student).graduated, true);
+
+    sit(svc, at, student, 'RUST', 1);
+    assert.equal(svc.reporting.studentReport(at, student).graduated, false);
+  });
+
+  it('refuses a student from another school', () => {
+    const { svc, at } = school();
+    const student = studentIn(svc, at, 'Dami Ola', ['RUST']);
+    const other = newSchool(svc, 'Lagos Tech');
+    assert.throws(() => svc.reporting.studentReport(other, student), WrongSchool);
+  });
+});
+
+describe('The school roll', () => {
+  it('is empty until somebody registers', () => {
+    const { svc, at } = school();
+    assert.deepEqual(svc.reporting.schoolRoll(at), []);
+  });
+
+  it('lists every student in ID order', () => {
+    const { svc, at } = school();
+    const first = studentIn(svc, at, 'Dami Ola', ['RUST']);
+    const second = studentIn(svc, at, 'Bisi Eze', ['RUST']);
+
+    const roll = svc.reporting.schoolRoll(at);
+    assert.deepEqual(roll.map((r) => r.student), [first, second]);
+    assert.deepEqual(roll.map((r) => r.name), ['Dami Ola', 'Bisi Eze']);
+  });
+
+  it('reports each student’s own standing', () => {
+    const { svc, at, teacher } = school();
+    const graduate = studentIn(svc, at, 'Dami Ola', ['RUST']);
+    const other = studentIn(svc, at, 'Bisi Eze', ['RUST']);
+    sit(svc, at, graduate, 'RUST', 9);
+    sit(svc, at, other, 'RUST', 2);
+    svc.marking.markGraduated(at, teacher, graduate, code('RUST'));
+
+    const roll = svc.reporting.schoolRoll(at);
+    assert.deepEqual(roll.map((r) => r.graduated), [true, false]);
+  });
+
+  it('counts only its own school’s students', () => {
+    const { svc, at } = school();
+    studentIn(svc, at, 'Dami Ola', ['RUST']);
+    const other = newSchool(svc, 'Lagos Tech');
+    studentIn(svc, other, 'Femi Ojo', ['RUST']);
+
+    assert.equal(svc.reporting.schoolRoll(at).length, 1);
+    assert.equal(svc.reporting.schoolRoll(other).length, 1);
   });
 });
