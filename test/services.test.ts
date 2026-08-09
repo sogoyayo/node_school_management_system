@@ -1,19 +1,26 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+
 import { QUESTIONS_PER_COURSE } from '../src/domain/course.js';
-import { defaultScale, gradeFor } from '../src/domain/grade.js';
+import { band, defaultScale, gradeFor } from '../src/domain/grade.js';
 import { managerId, schoolCode, studentId, teacherId } from '../src/domain/ids.js';
 import { MAX_ENROLMENTS } from '../src/domain/people.js';
 import { trueFalse, type Question } from '../src/domain/question.js';
 import {
   AlreadyEnrolled,
+  AlreadyGraduated,
+  BelowPassMark,
   CourseAlreadyAssigned,
   CourseNotAssigned,
   CourseNotFound,
   CourseNotOpen,
   DuplicateCourse,
   EnrollmentLimit,
+  InvalidTemplate,
+  NoAttempt,
   NotEnrolled,
+  NotGraduated,
+  NotYourCourse,
   SchoolNotFound,
   StudentNotFound,
   TeacherNotFound,
@@ -507,5 +514,251 @@ describe('Sitting a quiz', () => {
     const outcome = svc.quiz.submit(school, student, code('RUST'), []);
     assert.equal(outcome.score, 0);
     assert.equal(outcome.passed, false);
+  });
+});
+
+describe('Editing a grading scale', () => {
+  const assigned = () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const teacher = teacherFor(svc, school, 'RUST', 'Bola Ade');
+    const student = studentIn(svc, school, 'Dami Ola', ['RUST']);
+    return { svc, school, teacher, student };
+  };
+
+  const simple = (passMark: number) => [band('A', 'Pass', passMark, 100), band('F', 'Fail', 0, passMark - 1)];
+
+  it('starts every course on the default scale', () => {
+    const { svc, school } = assigned();
+    const template = svc.grading.template(school, code('RUST'));
+    assert.equal(template.passMark, 50);
+    assert.equal(template.bands.length, 6);
+  });
+
+  it('saves a valid scale and reports the new pass mark', () => {
+    const { svc, school, teacher } = assigned();
+    const outcome = svc.grading.updateTemplate(school, teacher, code('RUST'), simple(40), 40);
+
+    assert.equal(outcome.passMark, 40);
+    assert.deepEqual(outcome.revoked, []);
+    assert.equal(svc.grading.template(school, code('RUST')).passMark, 40);
+  });
+
+  it('re-grades every existing attempt instantly, because grades are derived', () => {
+    const { svc, school, teacher, student } = assigned();
+    sit(svc, school, student, 'RUST', 6);
+    assert.equal(svc.reporting.courseResult(school, student, code('RUST')).letter, 'D');
+
+    svc.grading.updateTemplate(school, teacher, code('RUST'), simple(60), 60);
+    assert.equal(svc.reporting.courseResult(school, student, code('RUST')).letter, 'A');
+  });
+
+  it('revokes exactly the graduations the new pass mark strands', () => {
+    const { svc, school, teacher } = assigned();
+    const low = studentIn(svc, school, 'Dami Ola', ['RUST']);
+    const high = studentIn(svc, school, 'Bisi Eze', ['RUST']);
+    sit(svc, school, low, 'RUST', 6);
+    sit(svc, school, high, 'RUST', 9);
+    svc.marking.markGraduated(school, teacher, low, code('RUST'));
+    svc.marking.markGraduated(school, teacher, high, code('RUST'));
+
+    const outcome = svc.grading.updateTemplate(school, teacher, code('RUST'), simple(80), 80);
+
+    assert.deepEqual(outcome.revoked, [low]);
+    assert.equal(svc.store.school(school).isGraduated(low, code('RUST')), false);
+    assert.equal(svc.store.school(school).isGraduated(high, code('RUST')), true);
+  });
+
+  it('revokes nothing when the pass mark falls', () => {
+    const { svc, school, teacher, student } = assigned();
+    sit(svc, school, student, 'RUST', 6);
+    svc.marking.markGraduated(school, teacher, student, code('RUST'));
+
+    const outcome = svc.grading.updateTemplate(school, teacher, code('RUST'), simple(30), 30);
+    assert.deepEqual(outcome.revoked, []);
+    assert.equal(svc.store.school(school).isGraduated(student, code('RUST')), true);
+  });
+
+  it('reports bands no score can reach, without refusing them', () => {
+    const { svc, school, teacher } = assigned();
+    const outcome = svc.grading.updateTemplate(
+      school,
+      teacher,
+      code('RUST'),
+      [band('A', 'Pass', 50, 100), band('D', 'Near', 45, 49), band('F', 'Fail', 0, 44)],
+      50,
+    );
+
+    assert.deepEqual(outcome.unreachable, ['D']);
+    assert.equal(svc.grading.template(school, code('RUST')).bands.length, 3, 'saved anyway');
+  });
+
+  it('leaves the course untouched when the scale is rejected', () => {
+    const { svc, school, teacher } = assigned();
+    const before = svc.grading.template(school, code('RUST'));
+
+    assert.throws(
+      () =>
+        svc.grading.updateTemplate(
+          school,
+          teacher,
+          code('RUST'),
+          [band('A', 'Pass', 80, 100), band('F', 'Fail', 0, 69)],
+          80,
+        ),
+      InvalidTemplate,
+    );
+    assert.equal(svc.grading.template(school, code('RUST')), before);
+  });
+
+  it('explains why a scale was rejected', () => {
+    const { svc, school, teacher } = assigned();
+    assert.throws(
+      () =>
+        svc.grading.updateTemplate(
+          school,
+          teacher,
+          code('RUST'),
+          [band('A', 'Pass', 80, 100), band('F', 'Fail', 0, 69)],
+          80,
+        ),
+      /70\.\.79/,
+    );
+  });
+
+  it('refuses a teacher who does not hold the course', () => {
+    const { svc, school } = assigned();
+    const other = teacherFor(svc, school, 'WEB3', 'Chidi Eze');
+    assert.throws(
+      () => svc.grading.updateTemplate(school, other, code('RUST'), simple(40), 40),
+      NotYourCourse,
+    );
+    assert.equal(svc.grading.template(school, code('RUST')).passMark, 50);
+  });
+
+  it('refuses a teacher from another school before asking what they teach', () => {
+    const { svc, teacher } = assigned();
+    const other = newSchool(svc, 'Lagos Tech');
+    assert.throws(
+      () => svc.grading.updateTemplate(other, teacher, code('RUST'), simple(40), 40),
+      WrongSchool,
+    );
+  });
+});
+
+describe('Clearing a student to graduate', () => {
+  const ready = (right: number) => {
+    const svc = services();
+    const school = newSchool(svc);
+    const teacher = teacherFor(svc, school, 'RUST', 'Bola Ade');
+    const student = studentIn(svc, school, 'Dami Ola', ['RUST']);
+    sit(svc, school, student, 'RUST', right);
+    return { svc, school, teacher, student };
+  };
+
+  it('clears a student who met the bar, returning the score', () => {
+    const { svc, school, teacher, student } = ready(7);
+    assert.equal(svc.marking.markGraduated(school, teacher, student, code('RUST')), 70);
+    assert.equal(svc.store.school(school).isGraduated(student, code('RUST')), true);
+  });
+
+  it('clears a student sitting exactly on the pass mark', () => {
+    const { svc, school, teacher, student } = ready(5);
+    assert.equal(svc.marking.markGraduated(school, teacher, student, code('RUST')), 50);
+  });
+
+  it('refuses below the pass mark, naming both numbers', () => {
+    const { svc, school, teacher, student } = ready(4);
+    assert.throws(
+      () => svc.marking.markGraduated(school, teacher, student, code('RUST')),
+      BelowPassMark,
+    );
+    assert.throws(
+      () => svc.marking.markGraduated(school, teacher, student, code('RUST')),
+      /score 40 is below the pass mark of 50/,
+    );
+    assert.equal(svc.store.school(school).isGraduated(student, code('RUST')), false);
+  });
+
+  it('refuses a student who has not sat the quiz', () => {
+    const { svc, school, teacher } = ready(7);
+    const fresh = studentIn(svc, school, 'Bisi Eze', ['RUST']);
+    assert.throws(
+      () => svc.marking.markGraduated(school, teacher, fresh, code('RUST')),
+      NoAttempt,
+    );
+  });
+
+  it('refuses a student not enrolled in the course', () => {
+    const { svc, school, teacher } = ready(7);
+    const outsider = studentIn(svc, school, 'Bisi Eze', ['WEB3']);
+    assert.throws(
+      () => svc.marking.markGraduated(school, teacher, outsider, code('RUST')),
+      NotEnrolled,
+    );
+  });
+
+  it('refuses a teacher who does not hold the course', () => {
+    const { svc, school, student } = ready(7);
+    const other = teacherFor(svc, school, 'WEB3', 'Chidi Eze');
+    assert.throws(
+      () => svc.marking.markGraduated(school, other, student, code('RUST')),
+      NotYourCourse,
+    );
+  });
+
+  it('refuses to clear the same student twice', () => {
+    const { svc, school, teacher, student } = ready(7);
+    svc.marking.markGraduated(school, teacher, student, code('RUST'));
+    assert.throws(
+      () => svc.marking.markGraduated(school, teacher, student, code('RUST')),
+      AlreadyGraduated,
+    );
+  });
+
+  it('lets the same teacher take a clearance back', () => {
+    const { svc, school, teacher, student } = ready(7);
+    svc.marking.markGraduated(school, teacher, student, code('RUST'));
+    svc.marking.revokeGraduation(school, teacher, student, code('RUST'));
+    assert.equal(svc.store.school(school).isGraduated(student, code('RUST')), false);
+
+    // And clearing again afterwards works.
+    assert.equal(svc.marking.markGraduated(school, teacher, student, code('RUST')), 70);
+  });
+
+  it('refuses to revoke a clearance nobody holds', () => {
+    const { svc, school, teacher, student } = ready(7);
+    assert.throws(
+      () => svc.marking.revokeGraduation(school, teacher, student, code('RUST')),
+      NotGraduated,
+    );
+  });
+
+  it('refuses a revoke by a teacher who does not hold the course', () => {
+    const { svc, school, teacher, student } = ready(7);
+    const other = teacherFor(svc, school, 'WEB3', 'Chidi Eze');
+    svc.marking.markGraduated(school, teacher, student, code('RUST'));
+    assert.throws(
+      () => svc.marking.revokeGraduation(school, other, student, code('RUST')),
+      NotYourCourse,
+    );
+    assert.equal(svc.store.school(school).isGraduated(student, code('RUST')), true);
+  });
+
+  it('refuses a teacher from another school', () => {
+    const { svc, teacher, student } = ready(7);
+    const other = newSchool(svc, 'Lagos Tech');
+    assert.throws(
+      () => svc.marking.markGraduated(other, teacher, student, code('RUST')),
+      WrongSchool,
+    );
+  });
+
+  it('names a student who does not exist', () => {
+    const { svc, school, teacher } = ready(7);
+    assert.throws(
+      () => svc.marking.markGraduated(school, teacher, studentId(99), code('RUST')),
+      StudentNotFound,
+    );
   });
 });
