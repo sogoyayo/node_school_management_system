@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+
 import {
   QUESTIONS_PER_COURSE,
   POINTS_PER_QUESTION,
@@ -51,6 +52,7 @@ import {
   type Answer,
   type QuestionKind,
 } from '../src/domain/question.js';
+import * as validate from '../src/domain/validation.js';
 import { code } from './fixtures.js';
 
 describe('Typed identifiers', () => {
@@ -469,4 +471,32 @@ describe('Attempt history', () => {
     for (const s of [30, 60, 90]) log.push(answers, s);
     assert.deepEqual(log.all.map((a) => a.score), [30, 60, 90]);
   });
+});
+
+describe('Field-shape rules', () => {
+  const cases: [string, (v: string) => string | null, string[], string[]][] = [
+    ['personName', validate.personName, ['Ada Obi', "O'Neill-Smith", 'Ng', 'a'.repeat(50)],
+      ['A', 'a'.repeat(51), 'Ada2', 'Ada@Obi', '']],
+    ['schoolName', validate.schoolName, ['Web3 Academy', 'abc', 'a'.repeat(80)],
+      ['ab', 'a'.repeat(81)]],
+    ['address', validate.address, ['12 Admiralty Way, Lekki', 'abcde', 'a'.repeat(120)],
+      ['abcd', 'a'.repeat(121)]],
+    ['email', validate.email, ['ada@web3academy.ng', 'a.b@sub.domain.co.uk'],
+      ['ada', '@example.com', 'ada@', 'ada@example', 'ada@@example.com', 'ada@.com', 'ada@example.c']],
+    ['phone', validate.phone, ['08031234567', '+234 803 123 4567', '(080) 312-3456', '1234567'],
+      ['123456', '1234567890123456', '0803abc4567', '+++', '', '   ']],
+    ['questionText', validate.questionText, ['What is a borrow?'], ['hi', 'a'.repeat(201)]],
+    ['answerText', validate.answerText, ['mut'], ['', 'a'.repeat(101)]],
+    ['courseTitle', validate.courseTitle, ['Rust Programming'], ['ab', 'a'.repeat(61)]],
+    ['gradeLabel', validate.gradeLabel, ['Distinction'], ['', 'a'.repeat(31)]],
+  ];
+
+  for (const [name, rule, good, bad] of cases) {
+    it(`${name} accepts what it should`, () => {
+      for (const value of good) assert.equal(rule(value), null, JSON.stringify(value));
+    });
+    it(`${name} rejects what it should`, () => {
+      for (const value of bad) assert.notEqual(rule(value), null, JSON.stringify(value));
+    });
+  }
 });
