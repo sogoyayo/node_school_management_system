@@ -1,20 +1,27 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { QUESTIONS_PER_COURSE } from '../src/domain/course.js';
+import { defaultScale, gradeFor } from '../src/domain/grade.js';
 import { managerId, schoolCode, studentId, teacherId } from '../src/domain/ids.js';
+import { MAX_ENROLMENTS } from '../src/domain/people.js';
 import { trueFalse, type Question } from '../src/domain/question.js';
 import {
+  AlreadyEnrolled,
   CourseAlreadyAssigned,
   CourseNotAssigned,
   CourseNotFound,
+  CourseNotOpen,
   DuplicateCourse,
+  EnrollmentLimit,
+  NotEnrolled,
   SchoolNotFound,
+  StudentNotFound,
   TeacherNotFound,
   ValidationError,
   WrongSchool,
   WrongSchoolCode,
 } from '../src/errors.js';
-import { code, contact, newSchool, services, teacherFor } from './fixtures.js';
+import { code, contact, newSchool, services, sit, studentIn, teacherFor } from './fixtures.js';
 
 const paper = (n = QUESTIONS_PER_COURSE): Question[] =>
   Array.from({ length: n }, (_, i) => trueFalse(`statement ${i}`, true));
@@ -282,5 +289,223 @@ describe('Assigning a teacher to a course', () => {
     const theirs = svc.registration.addTeacher(a, contact('Bola Ade'));
 
     assert.throws(() => svc.assignment.assign(b, theirs, code('RUST')), WrongSchool);
+  });
+});
+
+describe('Enrolment', () => {
+  it('records a course against the student', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const student = studentIn(svc, school, 'Dami Ola', ['RUST']);
+
+    assert.deepEqual(svc.store.school(school).student(student).enrolments, [code('RUST')]);
+    assert.deepEqual(
+      svc.store.school(school).roster(code('RUST')).map((s) => s.id),
+      [student],
+    );
+  });
+
+  it('allows two courses and refuses a third', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const student = studentIn(svc, school, 'Dami Ola', ['RUST', 'SOLIDITY']);
+
+    assert.throws(() => svc.enrollment.enroll(school, student, code('WEB3')), EnrollmentLimit);
+    assert.throws(
+      () => svc.enrollment.enroll(school, student, code('WEB3')),
+      new RegExp(String(MAX_ENROLMENTS)),
+    );
+    assert.equal(svc.store.school(school).student(student).enrolments.length, 2);
+  });
+
+  it('refuses a course the student already holds', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const student = studentIn(svc, school, 'Dami Ola', ['RUST']);
+    assert.throws(() => svc.enrollment.enroll(school, student, code('RUST')), AlreadyEnrolled);
+  });
+
+  it('refuses a draft course, naming how many questions it still needs', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    svc.school.createCourse(school, code('COBOL'), 'COBOL Basics', paper(3));
+    const student = studentIn(svc, school, 'Dami Ola', []);
+
+    assert.throws(() => svc.enrollment.enroll(school, student, code('COBOL')), CourseNotOpen);
+    assert.throws(() => svc.enrollment.enroll(school, student, code('COBOL')), /3 of 10/);
+  });
+
+  it('frees a slot when a course is dropped', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const student = studentIn(svc, school, 'Dami Ola', ['RUST', 'SOLIDITY']);
+
+    svc.enrollment.drop(school, student, code('RUST'));
+    svc.enrollment.enroll(school, student, code('WEB3'));
+    assert.deepEqual(svc.store.school(school).student(student).enrolments, [
+      code('SOLIDITY'),
+      code('WEB3'),
+    ]);
+  });
+
+  it('erases the score and graduation of a dropped course', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const teacher = teacherFor(svc, school, 'RUST', 'Bola Ade');
+    const student = studentIn(svc, school, 'Dami Ola', ['RUST']);
+
+    sit(svc, school, student, 'RUST', 8);
+    svc.marking.markGraduated(school, teacher, student, code('RUST'));
+    svc.enrollment.drop(school, student, code('RUST'));
+
+    assert.equal(svc.store.school(school).liveScore(student, code('RUST')), null);
+    assert.equal(svc.store.school(school).isGraduated(student, code('RUST')), false);
+
+    // Re-enrolling must not inherit a grade nobody re-earned.
+    svc.enrollment.enroll(school, student, code('RUST'));
+    assert.equal(svc.reporting.courseResult(school, student, code('RUST')).score, null);
+  });
+
+  it('refuses to drop a course the student does not hold', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const student = studentIn(svc, school, 'Dami Ola', []);
+    assert.throws(() => svc.enrollment.drop(school, student, code('RUST')), NotEnrolled);
+  });
+
+  it('names an unknown student or course', () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const student = studentIn(svc, school, 'Dami Ola', []);
+
+    assert.throws(() => svc.enrollment.enroll(school, studentId(99), code('RUST')), StudentNotFound);
+    assert.throws(() => svc.enrollment.enroll(school, student, code('COBOL')), CourseNotFound);
+  });
+
+  it('refuses a student from another school', () => {
+    const svc = services();
+    const a = newSchool(svc, 'Web3 Academy');
+    const b = newSchool(svc, 'Lagos Tech');
+    const theirs = studentIn(svc, a, 'Dami Ola', []);
+
+    assert.throws(() => svc.enrollment.enroll(b, theirs, code('RUST')), WrongSchool);
+    assert.throws(() => svc.enrollment.drop(b, theirs, code('RUST')), WrongSchool);
+  });
+});
+
+describe('Sitting a quiz', () => {
+  const enrolled = () => {
+    const svc = services();
+    const school = newSchool(svc);
+    const teacher = teacherFor(svc, school, 'RUST', 'Bola Ade');
+    const student = studentIn(svc, school, 'Dami Ola', ['RUST']);
+    return { svc, school, teacher, student };
+  };
+
+  it('hands out the course’s questions', () => {
+    const { svc, school, student } = enrolled();
+    assert.equal(svc.quiz.paper(school, student, code('RUST')).length, QUESTIONS_PER_COURSE);
+  });
+
+  it('counts attempts from one', () => {
+    const { svc, school, student } = enrolled();
+    assert.equal(svc.quiz.nextAttemptNumber(school, student, code('RUST')), 1);
+    sit(svc, school, student, 'RUST', 5);
+    assert.equal(svc.quiz.nextAttemptNumber(school, student, code('RUST')), 2);
+  });
+
+  it('answers "attempt 1" for a school that does not exist rather than throwing', () => {
+    const svc = services();
+    assert.equal(svc.quiz.nextAttemptNumber(schoolCode(1), studentId(1), code('RUST')), 1);
+  });
+
+  it('scores, grades and reports the pass mark', () => {
+    const { svc, school, student } = enrolled();
+    const outcome = sit(svc, school, student, 'RUST', 8);
+
+    assert.equal(outcome.attemptNumber, 1);
+    assert.equal(outcome.score, 80);
+    assert.equal(outcome.letter, 'B');
+    assert.equal(outcome.label, gradeFor(defaultScale(), 80).label);
+    assert.equal(outcome.passMark, 50);
+    assert.equal(outcome.passed, true);
+    assert.equal(outcome.previousScore, null);
+    assert.equal(outcome.bestScore, 80);
+    assert.equal(outcome.graduationRevoked, false);
+  });
+
+  it('marks a score below the pass mark as failed', () => {
+    const { svc, school, student } = enrolled();
+    const outcome = sit(svc, school, student, 'RUST', 4);
+    assert.equal(outcome.score, 40);
+    assert.equal(outcome.letter, 'F');
+    assert.equal(outcome.passed, false);
+  });
+
+  it('lets a retake supersede even when it is worse', () => {
+    const { svc, school, student } = enrolled();
+    sit(svc, school, student, 'RUST', 9);
+    const retake = sit(svc, school, student, 'RUST', 3);
+
+    assert.equal(retake.attemptNumber, 2);
+    assert.equal(retake.score, 30);
+    assert.equal(retake.previousScore, 90);
+    assert.equal(retake.bestScore, 90, 'history keeps the best; the latest is what stands');
+    assert.equal(svc.store.school(school).liveScore(student, code('RUST')), 30);
+  });
+
+  it('allows unlimited retakes, keeping every attempt', () => {
+    const { svc, school, student } = enrolled();
+    for (const right of [1, 2, 3, 4, 5]) sit(svc, school, student, 'RUST', right);
+
+    const log = svc.store.school(school).attempts(student, code('RUST'));
+    assert.equal(log?.count, 5);
+    assert.deepEqual(log?.all.map((a) => a.score), [10, 20, 30, 40, 50]);
+  });
+
+  it('revokes a graduation when a retake drops below the bar', () => {
+    const { svc, school, teacher, student } = enrolled();
+    sit(svc, school, student, 'RUST', 8);
+    svc.marking.markGraduated(school, teacher, student, code('RUST'));
+
+    const retake = sit(svc, school, student, 'RUST', 2);
+    assert.equal(retake.graduationRevoked, true);
+    assert.equal(svc.store.school(school).isGraduated(student, code('RUST')), false);
+  });
+
+  it('leaves a graduation alone when the retake still passes', () => {
+    const { svc, school, teacher, student } = enrolled();
+    sit(svc, school, student, 'RUST', 9);
+    svc.marking.markGraduated(school, teacher, student, code('RUST'));
+
+    const retake = sit(svc, school, student, 'RUST', 6);
+    assert.equal(retake.graduationRevoked, false);
+    assert.equal(svc.store.school(school).isGraduated(student, code('RUST')), true);
+  });
+
+  it('refuses a course the student is not enrolled in', () => {
+    const { svc, school, student } = enrolled();
+    assert.throws(() => svc.quiz.eligibility(school, student, code('WEB3')), NotEnrolled);
+    assert.throws(() => svc.quiz.paper(school, student, code('WEB3')), NotEnrolled);
+    assert.throws(() => sit(svc, school, student, 'WEB3', 5), NotEnrolled);
+  });
+
+  it('refuses a draft course', () => {
+    const { svc, school, student } = enrolled();
+    svc.school.createCourse(school, code('COBOL'), 'COBOL Basics', paper(2));
+    assert.throws(() => svc.quiz.paper(school, student, code('COBOL')), CourseNotOpen);
+  });
+
+  it('refuses a student from another school', () => {
+    const { svc, student } = enrolled();
+    const other = newSchool(svc, 'Lagos Tech');
+    assert.throws(() => svc.quiz.eligibility(other, student, code('RUST')), WrongSchool);
+  });
+
+  it('scores an unanswered paper as zero rather than failing', () => {
+    const { svc, school, student } = enrolled();
+    const outcome = svc.quiz.submit(school, student, code('RUST'), []);
+    assert.equal(outcome.score, 0);
+    assert.equal(outcome.passed, false);
   });
 });
