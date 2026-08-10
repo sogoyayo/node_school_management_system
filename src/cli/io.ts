@@ -86,3 +86,23 @@ export class StdoutOutput implements Output {
     writeSync(1, text);
   }
 }
+
+/** Collects output, for tests. */
+export class StringOutput implements Output {
+  #chunks: string[] = [];
+
+  write(text: string): void {
+    this.#chunks.push(text);
+  }
+
+  get shown(): string {
+    return this.#chunks.join('');
+  }
+}
+
+/** An output that fails, standing in for a terminal that has gone. */
+export class FailingOutput implements Output {
+  write(): void {
+    throw new Error('pipe closed');
+  }
+}
