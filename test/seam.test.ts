@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+
 import type { Course } from '../src/domain/course.js';
+import { band, type Band } from '../src/domain/grade.js';
 import type {
   CourseCode,
   ManagerId,
@@ -159,5 +161,34 @@ describe('The storage seam', () => {
     // The store would happily overwrite the link; the service refuses.
     assert.throws(() => svc.assignment.assign(at, second, code('RUST')), CourseAlreadyAssigned);
     assert.equal(svc.store.school(at).course(code('RUST')).teacher, first);
+  });
+});
+
+describe('Failures that are not refusals', () => {
+  /** A store whose lookups fail the way a genuine bug would. */
+  class FaultyStore extends RecordingStore {
+    override school(): School {
+      throw new TypeError('storage is broken');
+    }
+  }
+
+  it('lets a real bug through rather than reporting "attempt 1"', () => {
+    const svc = over(new FaultyStore(new Registry(1)));
+    assert.throws(
+      () => svc.quiz.nextAttemptNumber('WEB3-1000' as SchoolCode, 'STU-001' as StudentId, code('RUST')),
+      TypeError,
+    );
+  });
+
+  it('lets a real bug through rather than calling a scale invalid', () => {
+    const svc = over(new Registry(2026));
+    const at = newSchool(svc);
+    const teacher = teacherFor(svc, at, 'RUST', 'Bola Ade');
+
+    // Not a badly *shaped* scale — a malformed value. That is a caller bug,
+    // and must not be dressed up as a rejected grading template.
+    const rogue = [null as unknown as Band, band('F', 'Fail', 0, 49)];
+    assert.throws(() => svc.grading.updateTemplate(at, teacher, code('RUST'), rogue, 50), TypeError);
+    assert.equal(svc.grading.template(at, code('RUST')).passMark, 50, 'the course is untouched');
   });
 });
