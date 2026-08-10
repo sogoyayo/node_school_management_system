@@ -94,3 +94,36 @@ export const promptText = (
   label: string,
   validate?: Validator,
 ): string => promptParse(lines, out, label, (raw) => raw, validate);
+
+/**
+ * Prompts for free text, allowing an empty response (returned as `null`).
+ * Used where blank genuinely means something.
+ */
+export function promptOptional(lines: Lines, out: Output, label: string): string | null {
+  emit(out, labelled(label));
+  const raw = readLine(lines).trim();
+  return raw.length === 0 ? null : raw;
+}
+
+/**
+ * Prompts for an integer in `low..high` inclusive. Bounds are checked here so
+ * no caller ever indexes a list with a number a human typed.
+ */
+export const promptInt = (
+  lines: Lines,
+  out: Output,
+  label: string,
+  low: number,
+  high: number,
+): number =>
+  promptParse(
+    lines,
+    out,
+    label,
+    (raw) => {
+      if (!/^-?\d+$/.test(raw)) throw new Error('that is not a whole number');
+      return Number(raw);
+    },
+    (value) =>
+      value >= low && value <= high ? null : `choose a number between ${low} and ${high}`,
+  );
