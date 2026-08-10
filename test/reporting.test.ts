@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+
 import { band } from '../src/domain/grade.js';
+import { studentId } from '../src/domain/ids.js';
 import { CourseNotFound, WrongSchool } from '../src/errors.js';
 import { code, newSchool, services, sit, studentIn, teacherFor } from './fixtures.js';
 
@@ -211,5 +213,47 @@ describe('The school roll', () => {
 
     assert.equal(svc.reporting.schoolRoll(at).length, 1);
     assert.equal(svc.reporting.schoolRoll(other).length, 1);
+  });
+});
+
+describe('A course roster', () => {
+  it('is empty for a course nobody holds', () => {
+    const { svc, at } = school();
+    studentIn(svc, at, 'Dami Ola', ['RUST']);
+    assert.deepEqual(svc.reporting.courseResults(at, code('PROMPT')), []);
+  });
+
+  it('lists only the students holding that course, in ID order', () => {
+    const { svc, at } = school();
+    const first = studentIn(svc, at, 'Dami Ola', ['RUST']);
+    const second = studentIn(svc, at, 'Bisi Eze', ['RUST']);
+    studentIn(svc, at, 'Chidi Eze', ['WEB3']);
+
+    const rows = svc.reporting.courseResults(at, code('RUST'));
+    assert.deepEqual(rows.map((r) => r.student), [first, second]);
+    assert.deepEqual(rows.map((r) => r.name), ['Dami Ola', 'Bisi Eze']);
+  });
+
+  it('carries each student’s result for that course', () => {
+    const { svc, at } = school();
+    const student = studentIn(svc, at, 'Dami Ola', ['RUST']);
+    sit(svc, at, student, 'RUST', 6);
+
+    const [row] = svc.reporting.courseResults(at, code('RUST'));
+    assert.equal(row?.result.score, 60);
+    assert.equal(row?.result.letter, 'D');
+    assert.equal(row?.result.course, code('RUST'));
+  });
+
+  it('names a course the school does not have', () => {
+    const { svc, at } = school();
+    assert.throws(() => svc.reporting.courseResults(at, code('COBOL')), CourseNotFound);
+  });
+
+  it('reports nothing for a student who never registered', () => {
+    const { svc, at } = school();
+    const result = svc.reporting.courseResult(at, studentId(99), code('RUST'));
+    assert.equal(result.score, null);
+    assert.equal(result.graduated, false);
   });
 });
