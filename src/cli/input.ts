@@ -16,7 +16,8 @@
  *   of hanging.
  */
 
-import { InputClosed } from '../errors.js';
+import { InputClosed, TooManyRetries } from '../errors.js';
+import type { Validator } from '../domain/validation.js';
 import type { Lines, Output } from './io.js';
 
 /**
@@ -50,3 +51,46 @@ export function emit(out: Output, text: string): void {
     throw new InputClosed();
   }
 }
+
+const labelled = (label: string): string => `${label.padEnd(20)}> `;
+
+/** Prompts until the input parses *and* satisfies `validate`. */
+export function promptParse<T>(
+  lines: Lines,
+  out: Output,
+  label: string,
+  parse: (raw: string) => T,
+  validate?: (value: T) => string | null,
+): T {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    emit(out, labelled(label));
+    const raw = readLine(lines).trim();
+
+    if (raw.length === 0) {
+      emit(out, '  ! this field is required\n');
+      continue;
+    }
+
+    let parsed: T;
+    try {
+      parsed = parse(raw);
+    } catch (problem) {
+      if (problem instanceof InputClosed) throw problem;
+      emit(out, `  ! ${(problem as Error).message}\n`);
+      continue;
+    }
+
+    const message = validate?.(parsed) ?? null;
+    if (message === null) return parsed;
+    emit(out, `  ! ${message}\n`);
+  }
+  throw new TooManyRetries(label, MAX_ATTEMPTS);
+}
+
+/** Prompts for free text subject to a validator. */
+export const promptText = (
+  lines: Lines,
+  out: Output,
+  label: string,
+  validate?: Validator,
+): string => promptParse(lines, out, label, (raw) => raw, validate);
