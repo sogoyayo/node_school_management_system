@@ -10,7 +10,7 @@
  * input, so the behaviour that would otherwise hang a terminal is assertable.
  */
 
-import { readSync } from 'node:fs';
+import { readSync, writeSync } from 'node:fs';
 
 /** Returns the next line, or `null` at end of input. */
 export interface Lines {
@@ -71,5 +71,18 @@ export class StringLines implements Lines {
 
   readLine(): string | null {
     return this.#index < this.#lines.length ? (this.#lines[this.#index++] as string) : null;
+  }
+}
+
+/** A reader that fails rather than ending — a closed pty, say. */
+export class FailingLines implements Lines {
+  readLine(): string | null {
+    throw new Error('terminal went away');
+  }
+}
+
+export class StdoutOutput implements Output {
+  write(text: string): void {
+    writeSync(1, text);
   }
 }
