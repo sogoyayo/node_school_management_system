@@ -7,13 +7,9 @@
  * and answer seven questions correctly.
  */
 
-import {
-  courseCode,
-  type CourseCode,
-  type SchoolCode,
-  type StudentId,
-  type TeacherId,
-} from '../src/domain/ids.js';
+import { StringLines, StringOutput } from '../src/cli/io.js';
+import { Term } from '../src/cli/term.js';
+import { courseCode, type CourseCode, type SchoolCode, type StudentId, type TeacherId } from '../src/domain/ids.js';
 import type { Contact } from '../src/domain/people.js';
 import { unreachable, type Answer } from '../src/domain/question.js';
 import { makeServices, type Services } from '../src/services/impl.js';
@@ -99,4 +95,10 @@ export function sit(
 ): QuizOutcome {
   const subject = code(course);
   return svc.quiz.submit(school, student, subject, answersFor(svc, school, subject, right));
+}
+
+/** A terminal reading canned input, plus the buffer capturing its output. */
+export function console_(input: string): { term: Term; out: StringOutput } {
+  const out = new StringOutput();
+  return { term: new Term(new StringLines(input), out), out };
 }
