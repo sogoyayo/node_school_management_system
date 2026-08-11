@@ -6,9 +6,15 @@
  */
 
 import { isOpen, type Course } from '../domain/course.js';
-import { isCorrect, unreachable, type Answer, type Question } from '../domain/question.js';
+import type { GradingTemplate } from '../domain/grade.js';
+import {
+  isCorrect,
+  unreachable,
+  type Answer,
+  type Question,
+} from '../domain/question.js';
 import type { School } from '../store.js';
-import type { QuizOutcome } from '../services/types.js';
+import type { CourseResult, QuizOutcome, StudentReport } from '../services/types.js';
 
 export const BANNER = `+--------------------------------------------+
 |      NODE SCHOOL MANAGEMENT SYSTEM         |
@@ -16,7 +22,6 @@ export const BANNER = `+--------------------------------------------+
 `;
 
 export const TICK = '✅';
-
 export const CROSS = '❌';
 
 export const rule = (title: string): string =>
@@ -111,3 +116,45 @@ export const schoolProfile = (school: School): string =>
   `  manager   ${school.manager.contact.name} (${school.manager.id})\n` +
   `  courses   ${school.courseCount}   teachers ${school.teacherCount}   ` +
   `students ${school.studentCount}\n`;
+
+export function gradingTable(template: GradingTemplate): string {
+  const rows = template.bands
+    .map(
+      (b) =>
+        `  ${b.letter}  ${String(b.min).padStart(3)}-${String(b.max).padEnd(3)}  ${b.label}\n`,
+    )
+    .join('');
+  return `${rows}  pass mark: ${template.passMark}\n`;
+}
+
+export function resultLine(result: CourseResult): string {
+  const score =
+    result.score !== null && result.letter !== null
+      ? `${String(result.score).padStart(3)} (${result.letter})`
+      : '  - (-)';
+
+  let standing: string;
+  if (result.graduated) standing = 'GRADUATED';
+  else if (result.score === null) standing = 'not sat';
+  else if (result.passed) standing = 'passed, awaiting clearance';
+  else standing = 'failed';
+
+  return (
+    `  ${result.course.padEnd(9)} ${score.padEnd(10)} ` +
+    `attempts ${String(result.attempts).padEnd(3)} ` +
+    `pass ${String(result.passMark).padEnd(4)} ${standing}`
+  );
+}
+
+export function studentReport(report: StudentReport): string {
+  let out = `\n  ${report.name} (${report.student})\n`;
+  for (const result of report.results) out += `${resultLine(result)}\n`;
+
+  if (report.graduated) {
+    out += '\n  ** GRADUATED from this school **\n';
+  } else {
+    out += '\n  Not yet graduated:\n';
+    for (const reason of report.outstanding) out += `    - ${reason}\n`;
+  }
+  return out;
+}
