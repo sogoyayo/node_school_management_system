@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { parseStudentId, studentId } from '../src/domain/ids.js';
+import { courseCode, parseStudentId, studentId } from '../src/domain/ids.js';
 import { personName } from '../src/domain/validation.js';
-import { InputClosed, TooManyRetries } from '../src/errors.js';
+import { AppError, InputClosed, NotEnrolled, TooManyRetries } from '../src/errors.js';
 import { FailingLines, FailingOutput, StringLines, StringOutput } from '../src/cli/io.js';
 import * as input from '../src/cli/input.js';
+import { code, console_ } from './fixtures.js';
 
 describe('Reading lines', () => {
   it('hands back lines in order, then reports the end', () => {
@@ -220,6 +221,117 @@ describe('Prompting', () => {
       const { lines, out } = term('maybe\ny\n');
       assert.equal(input.confirm(lines, out, 'Sure?'), true);
       assert.match(out.shown, /please answer y or n/);
+    });
+  });
+});
+
+describe('The terminal handle', () => {
+  it('writes what it is told', () => {
+    const { term, out } = console_('');
+    term.say('hello\n');
+    assert.equal(out.shown, 'hello\n');
+  });
+
+  it('forwards each kind of prompt', () => {
+    const { term } = console_('Ada Obi\n\n3\ny\nRUST\n');
+    assert.equal(term.askText('Name'), 'Ada Obi');
+    assert.equal(term.askOptional('Nickname'), null);
+    assert.equal(term.askInt('Pick', 1, 5), 3);
+    assert.equal(term.askConfirm('Sure?'), true);
+    assert.equal(term.ask('Course', courseCode), code('RUST'));
+  });
+
+  describe('picking from a list', () => {
+    const options = [
+      { label: 'Rust', value: code('RUST') },
+      { label: 'Web3', value: code('WEB3') },
+    ];
+
+    it('numbers the items and returns the chosen one', () => {
+      const { term, out } = console_('2\n');
+      assert.equal(term.pick('Courses', options), code('WEB3'));
+      assert.match(out.shown, /1\) Rust/);
+      assert.match(out.shown, /2\) Web3/);
+      assert.match(out.shown, /0\) cancel/);
+    });
+
+    it('returns null when the user cancels', () => {
+      const { term } = console_('0\n');
+      assert.equal(term.pick('Courses', options), null);
+    });
+
+    it('says so, and asks nothing, when there is nothing to pick', () => {
+      const { term, out } = console_('');
+      assert.equal(term.pick('Courses', []), null);
+      assert.equal(out.shown, '  (nothing to choose from)\n');
+    });
+
+    it('refuses an index past the last item', () => {
+      const { term, out } = console_('3\n1\n');
+      assert.equal(term.pick('Courses', options), code('RUST'));
+      assert.match(out.shown, /choose a number between 0 and 2/);
+    });
+  });
+
+  describe('reporting a refusal', () => {
+    it('returns the value when the action succeeds', () => {
+      const { term, out } = console_('');
+      assert.equal(term.report(() => 42), 42);
+      assert.equal(out.shown, '');
+    });
+
+    it('shows an application error and carries on', () => {
+      const { term, out } = console_('');
+      assert.equal(
+        term.report(() => {
+          throw new NotEnrolled(studentId(1), code('RUST'));
+        }),
+        null,
+      );
+      assert.match(out.shown, /x STU-001 is not enrolled in RUST/);
+    });
+
+    it('re-throws a closed terminal rather than printing to it', () => {
+      const { term } = console_('');
+      assert.throws(
+        () =>
+          term.report(() => {
+            throw new InputClosed();
+          }),
+        InputClosed,
+      );
+      assert.throws(
+        () =>
+          term.report(() => {
+            throw new TooManyRetries('Field', 100);
+          }),
+        TooManyRetries,
+      );
+    });
+
+    it('re-throws anything that is not an application error', () => {
+      const { term } = console_('');
+      assert.throws(
+        () =>
+          term.report(() => {
+            throw new TypeError('a real bug');
+          }),
+        TypeError,
+      );
+    });
+
+    it('reports whether a void action ran', () => {
+      const { term } = console_('');
+      assert.equal(
+        term.reportDone(() => {}),
+        true,
+      );
+      assert.equal(
+        term.reportDone(() => {
+          throw new AppError('refused');
+        }),
+        false,
+      );
     });
   });
 });
