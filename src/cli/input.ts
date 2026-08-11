@@ -127,3 +127,17 @@ export const promptInt = (
     (value) =>
       value >= low && value <= high ? null : `choose a number between ${low} and ${high}`,
   );
+
+/** Prompts for a menu selection in `0..max`, where 0 means back. */
+export const promptChoice = (lines: Lines, out: Output, label: string, max: number): number =>
+  promptInt(lines, out, label, 0, max);
+
+/** Yes/no prompt. Accepts `y`, `yes`, `n`, `no` in any case. */
+export function confirm(lines: Lines, out: Output, label: string): boolean {
+  const answer = promptText(lines, out, label, (value) =>
+    ['y', 'yes', 'n', 'no'].includes(value.toLowerCase())
+      ? null
+      : 'please answer y or n',
+  );
+  return ['y', 'yes'].includes(answer.toLowerCase());
+}
