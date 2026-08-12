@@ -2,12 +2,28 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { courseCode, parseStudentId, studentId } from '../src/domain/ids.js';
+
+import { makeCourse } from '../src/domain/course.js';
+import { band, buildTemplate, defaultScale, topLetter } from '../src/domain/grade.js';
+import { courseCode, parseStudentId, studentId, teacherId } from '../src/domain/ids.js';
+import {
+  fillInGap,
+  multipleChoice,
+  trueFalse,
+  type QuestionKind,
+} from '../src/domain/question.js';
 import { personName } from '../src/domain/validation.js';
 import { AppError, InputClosed, NotEnrolled, TooManyRetries } from '../src/errors.js';
-import { FailingLines, FailingOutput, StringLines, StringOutput } from '../src/cli/io.js';
+import {
+  FailingLines,
+  FailingOutput,
+  StringLines,
+  StringOutput,
+} from '../src/cli/io.js';
 import * as input from '../src/cli/input.js';
-import { code, console_ } from './fixtures.js';
+import * as render from '../src/cli/render.js';
+import type { CourseResult, QuizOutcome, StudentReport } from '../src/services/types.js';
+import { code, console_, newSchool, services, sit, studentIn, teacherFor } from './fixtures.js';
 
 describe('Reading lines', () => {
   it('hands back lines in order, then reports the end', () => {
@@ -333,5 +349,250 @@ describe('The terminal handle', () => {
         false,
       );
     });
+  });
+});
+
+describe('Rendering', () => {
+  it('draws a rule of the same width whatever the title', () => {
+    const widths = ['Courses', 'A', 'Grading templates'].map((t) => render.rule(t).trim().length);
+    assert.equal(new Set(widths).size, 1, 'rules do not line up');
+    assert.equal(widths[0], 48);
+    assert.ok(render.rule('a'.repeat(60)).includes('a'.repeat(60)), 'a long title is not cut');
+  });
+
+  it('lines up course rows whatever the code length', () => {
+    const short = render.courseLine(makeCourse(code('GO'), 'Go', []));
+    const long = render.courseLine(makeCourse(code('SOLIDITY'), 'Solidity', []));
+    assert.equal(short.indexOf('Go'), long.indexOf('Solidity'));
+  });
+
+  it('shows a course’s state and teacher', () => {
+    const open = makeCourse(code('RUST'), 'Rust', Array.from({ length: 10 }, () => trueFalse('s', true)));
+    assert.match(render.courseLine(open), /10 questions/);
+    assert.match(render.courseLine(open), /unassigned/);
+
+    open.teacher = teacherId(1);
+    assert.match(render.courseLine(open), /TCH-001/);
+
+    const draft = makeCourse(code('COBOL'), 'COBOL', [trueFalse('s', true)]);
+    assert.match(render.courseLine(draft), /draft, 1\/10 questions/);
+  });
+
+  describe('quiz feedback', () => {
+    const question = multipleChoice('Which keyword?', ['let', 'mut'], 1);
+
+    it('ticks a correct answer', () => {
+      const shown = render.verdict(question, { type: 'choice', index: 1 });
+      assert.ok(shown.includes(render.TICK));
+      assert.match(shown, /Correct answer/);
+    });
+
+    it('crosses a wrong answer', () => {
+      const shown = render.verdict(question, { type: 'choice', index: 0 });
+      assert.ok(shown.includes(render.CROSS));
+      assert.match(shown, /Incorrect answer/);
+    });
+
+    it('never leaks the right answer to the student', () => {
+      const gap = fillInGap('a smart ___', 'contract');
+      for (const shown of [
+        render.verdict(question, { type: 'choice', index: 0 }),
+        render.verdict(gap, { type: 'text', value: 'token' }),
+        render.verdict(trueFalse('s', true), { type: 'bool', value: false }),
+      ]) {
+        assert.doesNotMatch(shown, /mut|contract|true/i, shown);
+      }
+    });
+  });
+
+  describe('the staff answer key', () => {
+    it('numbers a multiple-choice answer as the student saw it', () => {
+      assert.equal(render.correctAnswer(multipleChoice('?', ['let', 'mut'], 1)), '2) mut');
+    });
+
+    it('renders a true/false answer', () => {
+      assert.equal(render.correctAnswer(trueFalse('?', false)), 'false');
+    });
+
+    it('lists the alternative gap spellings', () => {
+      assert.equal(render.correctAnswer(fillInGap('?', 'NFT')), 'NFT');
+      assert.equal(
+        render.correctAnswer(fillInGap('?', 'NFT', 'non-fungible token')),
+        'NFT   (also accepted: non-fungible token)',
+      );
+    });
+
+    it('says so rather than crashing on a malformed question', () => {
+      assert.equal(render.correctAnswer(multipleChoice('?', ['a'], 9)), '(none)');
+      assert.equal(render.correctAnswer(fillInGap('?')), '(none)');
+    });
+
+    it('refuses a question kind it does not know', () => {
+      const rogue = { prompt: 'why?', kind: { type: 'essay' } as unknown as QuestionKind };
+      assert.throws(() => render.correctAnswer(rogue), /unhandled variant/);
+    });
+  });
+
+  describe('closing advice', () => {
+    const outcome = (over: Partial<QuizOutcome>): QuizOutcome => ({
+      attemptNumber: 1,
+      score: 70,
+      letter: 'C',
+      label: 'Credit',
+      passMark: 50,
+      passed: true,
+      previousScore: null,
+      bestScore: 70,
+      graduationRevoked: false,
+      ...over,
+    });
+
+    it('encourages a retake below the pass mark, with both numbers', () => {
+      const shown = render.retakeAdvice(
+        outcome({ score: 30, letter: 'F', passed: false }),
+        'A',
+      );
+      assert.match(shown, /scored 30, below the pass mark of 50/);
+      assert.match(shown, /retake this quiz as many times as you need/);
+    });
+
+    it('tells a passing student they may still improve', () => {
+      const shown = render.retakeAdvice(outcome({}), 'A');
+      assert.match(shown, /passed with 70 \(C, Credit\)/);
+      assert.match(shown, /Think you can do better/);
+      assert.match(shown, /latest attempt always replaces the last/);
+    });
+
+    it('tells a top scorer there is nothing left to gain', () => {
+      const shown = render.retakeAdvice(outcome({ score: 100, letter: 'A', label: 'Excellent' }), 'A');
+      assert.match(shown, /Outstanding/);
+      assert.match(shown, /nothing left to gain/);
+    });
+
+    it('treats an unknown top letter as an ordinary pass', () => {
+      assert.match(render.retakeAdvice(outcome({}), null), /Think you can do better/);
+    });
+
+    it('keys the tiers off the course’s own scale', () => {
+      const strict = buildTemplate([band('P', 'Pass', 80, 100), band('F', 'Fail', 0, 79)], 80);
+      const shown = render.retakeAdvice(
+        outcome({ score: 70, letter: 'F', label: 'Fail', passMark: 80, passed: false }),
+        topLetter(strict),
+      );
+      assert.match(shown, /below the pass mark of 80/);
+    });
+
+    it('warns every retake tier that a worse attempt still counts', () => {
+      for (const advice of [
+        render.retakeAdvice(outcome({ score: 30, passed: false }), 'A'),
+        render.retakeAdvice(outcome({}), 'A'),
+        render.retakeAdvice(outcome({ letter: 'A' }), 'A'),
+      ]) {
+        assert.match(advice, /replaces (this|the last)/);
+      }
+    });
+  });
+
+  it('shows a school profile with its counts', () => {
+    const svc = services();
+    const at = newSchool(svc);
+    teacherFor(svc, at, 'RUST', 'Bola Ade');
+    studentIn(svc, at, 'Dami Ola', ['RUST']);
+
+    const shown = render.schoolProfile(svc.store.school(at));
+    assert.match(shown, /Web3 Academy/);
+    assert.match(shown, /Ada Obi \(MGR-001\)/);
+    assert.match(shown, /courses\s+5\s+teachers 1\s+students 1/);
+  });
+
+  it('shows a grading scale highest band first, with the pass mark', () => {
+    const shown = render.gradingTable(defaultScale());
+    const lines = shown.trimEnd().split('\n');
+    assert.match(lines[0] ?? '', /^\s+A\s+90-100/);
+    assert.match(lines.at(-1) ?? '', /pass mark: 50/);
+    assert.equal(lines.length, 7);
+  });
+
+  describe('result lines', () => {
+    const result = (over: Partial<CourseResult>): CourseResult => ({
+      course: code('RUST'),
+      title: 'Rust Programming',
+      teacher: null,
+      attempts: 1,
+      score: 70,
+      best: 70,
+      letter: 'C',
+      label: 'Credit',
+      passMark: 50,
+      passed: true,
+      graduated: false,
+      ...over,
+    });
+
+    it('shows a dash where there is no score', () => {
+      const shown = render.resultLine(
+        result({ attempts: 0, score: null, best: null, letter: null, label: null, passed: false }),
+      );
+      assert.match(shown, /- \(-\)/);
+      assert.match(shown, /not sat/);
+    });
+
+    it('names each standing', () => {
+      assert.match(render.resultLine(result({ graduated: true })), /GRADUATED/);
+      assert.match(render.resultLine(result({})), /passed, awaiting clearance/);
+      assert.match(render.resultLine(result({ score: 30, passed: false })), /failed/);
+    });
+
+    it('lines up columns across different codes and scores', () => {
+      const a = render.resultLine(result({ course: code('RUST'), score: 5 }));
+      const b = render.resultLine(result({ course: code('SOLIDITY'), score: 100 }));
+      assert.equal(a.indexOf('attempts'), b.indexOf('attempts'));
+    });
+  });
+
+  describe('student reports', () => {
+    const report = (over: Partial<StudentReport>): StudentReport => ({
+      student: studentId(1),
+      name: 'Dami Ola',
+      results: [],
+      graduated: false,
+      outstanding: [],
+      ...over,
+    });
+
+    it('announces a graduate', () => {
+      const shown = render.studentReport(report({ graduated: true }));
+      assert.match(shown, /Dami Ola \(STU-001\)/);
+      assert.match(shown, /\*\* GRADUATED from this school \*\*/);
+    });
+
+    it('lists every reason a student has not graduated', () => {
+      const shown = render.studentReport(
+        report({ outstanding: ['RUST — quiz not sat yet', 'WEB3 — scored 20'] }),
+      );
+      assert.match(shown, /Not yet graduated/);
+      assert.match(shown, /- RUST — quiz not sat yet/);
+      assert.match(shown, /- WEB3 — scored 20/);
+    });
+
+    it('renders a real report end to end', () => {
+      const svc = services();
+      const at = newSchool(svc);
+      const teacher = teacherFor(svc, at, 'RUST', 'Bola Ade');
+      const student = studentIn(svc, at, 'Dami Ola', ['RUST']);
+      sit(svc, at, student, 'RUST', 8);
+      svc.marking.markGraduated(at, teacher, student, code('RUST'));
+
+      const shown = render.studentReport(svc.reporting.studentReport(at, student));
+      assert.match(shown, /RUST/);
+      assert.match(shown, /80 \(B\)/);
+      assert.match(shown, /GRADUATED/);
+    });
+  });
+
+  it('draws a banner of even width', () => {
+    const lines = render.BANNER.trimEnd().split('\n');
+    assert.equal(lines.length, 3);
+    assert.equal(new Set(lines.map((l) => l.length)).size, 1, 'every banner line is the same width');
   });
 });
