@@ -1,0 +1,19 @@
+{
+  "all": true,
+  "src": [
+    "dist/src"
+  ],
+  "include": [
+    "dist/src/**/*.js"
+  ],
+  "exclude": [
+    "dist/src/cli/portals/**",
+    "dist/src/app.js",
+    "dist/src/main.js",
+    "dist/src/services/types.js"
+  ],
+  "reporter": [
+    "text-summary",
+    "text"
+  ]
+}
